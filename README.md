@@ -2,10 +2,10 @@
 
 A small, cloneable **consumer app** on
 [Juniper](https://github.com/udibo/juniper) (SSR React on Deno), signed in
-against a **Udibo tenant** through its real protocol surface. People sign
-themselves up; there are no organizations, no invitations and no administrators
-in it. It is a starting point, not a product: one feature, its own Postgres, and
-a `data/` directory of example rows you replace with yours.
+against a **Udibo Identity tenant** through its real protocol surface. People
+sign themselves up; there are no organizations, no invitations and no
+administrators in it. It is a starting point, not a product: one feature, its
+own Postgres, and a `data/` directory of example rows you replace with yours.
 
 Its subject is the **application half** of a consumer account — the code you
 write, as opposed to what you configure. Everything a person meets while signing
@@ -28,7 +28,7 @@ does with that credential is the part worth reading, in
 
 ## Run it against your tenant
 
-You need a Udibo tenant. In the dashboard (`/identity/{tenantId}`):
+You need a Udibo Identity tenant. In the dashboard (`/identity/{tenantId}`):
 
 1. **Developers → Applications → Create application**: type first-party,
    confidential, grants `authorization_code` + `refresh_token`, redirect URI

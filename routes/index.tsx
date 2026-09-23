@@ -475,7 +475,7 @@ export default function Account(
             disabled={isLoading}
             onClick={() => login()}
           >
-            Sign in with your Udibo tenant
+            Sign in with your Udibo Identity tenant
           </Button>{" "}
           <a className={LINK} href={accountLinks.signUp}>Create an account</a>
         </p>
