@@ -37,8 +37,9 @@ You need a Udibo tenant. In the dashboard (`/identity/{tenantId}`):
    `http://localhost:8008/` as a post-logout redirect URI, or signing out lands
    on your tenant's page instead of yours. Create a client secret and keep both
    values.
-2. **Access → Permissions**: register `notes:publish`.
-3. **Access → Roles**: create a role carrying `notes:publish` — the paid plan.
+2. **Access control → Permissions**: register `notes:publish`.
+3. **Access control → Roles**: create a role carrying `notes:publish` — the paid
+   plan.
 4. **Settings**: leave sign-up open, and turn on whichever of social sign-in,
    passwordless and two-factor you want people to meet. None of them changes
    this app.

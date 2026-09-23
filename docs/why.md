@@ -46,7 +46,7 @@ that one stays a quickstart. It is yours to keep, rewrite or delete.
   redirect — the person finishes on the hosted page and chooses to return. A
   value your tenant has no registration for is dropped rather than followed, and
   the header offers your registered application instead.
-- **Gates writing on a verified address.** `POST /api/notes` refuses until the
+- **Gates writing on a verified address.** `POST /api/notes` refuses unless the
   tenant says the address is proven, and points at the hosted page that resends
   the link. A missing claim counts as unverified.
 - **Keys its own rows to the `sub` claim.** In a consumer product the subject is
@@ -202,12 +202,13 @@ exception for these two.
   page edit only user-owned metadata. Names and addresses remain
   administrator-only through the management API; self-service identity edits are
   not available yet.
-- **Start linking an external account.** Shipped on the platform, not yet wired
-  here: the list now carries `connectable`, and an application sends the person
-  to `/auth/social/{key}?intent=link&return_to=…` on the tenant host, which
-  confirms on the hosted security page and returns with `link=<outcome>` — see
-  the social login guide's _Connecting an account from your application_. This
-  app's settings page still links the hosted security page for it.
+- **Start linking an external account.** Your tenant supports it and this app
+  does not wire it: the linked-accounts list carries `connectable`, and an
+  application sends the person to `/auth/social/{key}?intent=link&return_to=…`
+  on the tenant host, which confirms on the hosted security page and returns
+  with `link=<outcome>` — see the social login guide's _Connecting an account
+  from your application_. This app's settings page links the hosted security
+  page for it instead.
 - **Change a password or enrol a second factor.** Both hand over a credential,
   which is the one thing hosted sign-in exists to keep off your origin. Same
   hosted page, and this app links to it saying so.
@@ -217,11 +218,11 @@ exception for these two.
   write gate's refusal links the hosted profile page rather than offering a
   button of its own.
 
-Sign-up used to be such a gap and no longer is: `/auth/login?prompt=create`
-forwards OIDC's `prompt=create` to the authorization endpoint, which sends a
-signed-out person to your tenant's sign-up page carrying the same authorization
-request, so the account they create finishes that request instead of starting a
-new one. An already-signed-in person is sent on as if no prompt were given.
+Sign-up is not among them: `/auth/login?prompt=create` forwards OIDC's
+`prompt=create` to the authorization endpoint, which sends a signed-out person
+to your tenant's sign-up page carrying the same authorization request, so the
+account they create finishes that request instead of starting a new one. An
+already-signed-in person is sent on as if no prompt were given.
 
 For a sensitive action owned by this application, use the
 [reauthentication example](#reauthenticate-before-a-sensitive-change) above. The
