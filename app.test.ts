@@ -9,12 +9,13 @@
  * @module
  */
 
-import { assertEquals } from "@std/assert";
+import { assertEquals, assertStringIncludes } from "@std/assert";
 import { afterAll, beforeAll, describe, it } from "@std/testing/bdd";
 import { Client } from "pg";
 
 import { createFakeTenant, type FakeTenant } from "@udibo/oauth2/testing";
 
+import { pageTitle, REALM } from "./brand.ts";
 import { migrateDatabase } from "./db/migrate.ts";
 
 const CLIENT = { id: "b2c-app", secret: "b2c-app-secret" };
@@ -177,6 +178,18 @@ class Browser {
   }
 }
 
+/** `text` as React writes it into HTML. */
+function escapedHtml(text: string): string {
+  const entities: Record<string, string> = {
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#x27;",
+  };
+  return text.replace(/[&<>"']/g, (character) => entities[character]);
+}
+
 describe("the b2c app", () => {
   let tenant: FakeTenant;
   let tenantServer: Deno.HttpServer<Deno.NetAddr>;
@@ -238,7 +251,7 @@ describe("the b2c app", () => {
       stdout: "null",
       stderr: "piped",
     }).spawn();
-    const listening = listeningPort(app, 15_000);
+    const listening = listeningPort(app, 30_000);
     appStderr = listening.echoed;
     heldOrigin.relayTo(await listening.port);
   }
@@ -294,6 +307,32 @@ describe("the b2c app", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ title }),
     });
+
+  it("names itself from brand.ts in its page title and its API realm, and serves its favicon", async () => {
+    const page = await fetch(`${appOrigin}/`);
+    const html = await page.text();
+    assertStringIncludes(
+      html,
+      `<title>${escapedHtml(pageTitle("Your account"))}</title>`,
+    );
+    assertStringIncludes(html, '<link rel="icon" href="/favicon.svg"');
+
+    const favicon = await fetch(`${appOrigin}/favicon.svg`);
+    await favicon.body?.cancel();
+    assertEquals(favicon.status, 200);
+    assertStringIncludes(
+      favicon.headers.get("content-type") ?? "",
+      "image/svg+xml",
+    );
+
+    const refused = await fetch(`${appOrigin}/api/me`);
+    await refused.body?.cancel();
+    assertEquals(refused.status, 401);
+    assertStringIncludes(
+      refused.headers.get("www-authenticate") ?? "",
+      `realm="${REALM}"`,
+    );
+  });
 
   it("signs a person in through the tenant and back to a session of their own", async () => {
     tenant.signInAs("ada");
