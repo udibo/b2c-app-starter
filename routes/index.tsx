@@ -13,7 +13,16 @@ import { useEffect, useState } from "react";
 import type { AnyParams, RouteProps } from "@udibo/juniper";
 import { useOAuth2 } from "@udibo/oauth2/react";
 
-import { Alert, Button, Code, Input, Label } from "@/components/ui.tsx";
+import { pageTitle } from "@/brand.ts";
+import {
+  Alert,
+  Button,
+  Code,
+  Input,
+  Label,
+  useAnnounce,
+  useNotice,
+} from "@/components/ui.tsx";
 
 import type {
   AccountSession,
@@ -111,7 +120,7 @@ function NotificationEmail() {
   const [allowed, setAllowed] = useState(false);
   const [email, setEmail] = useState("");
   const [pending, setPending] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useNotice();
   useEffect(() => {
     callApi("/api/notification-email").then(({ status, body }) => {
       setAllowed(status === 200);
@@ -327,6 +336,8 @@ function Linked(
   );
 }
 
+const WRITE_REFUSED = "You cannot write yet.";
+
 function Notes(
   { notes, refusal, onWrite, onPublish }: {
     notes: Note[];
@@ -345,7 +356,7 @@ function Notes(
       </p>
       {refusal && (
         <p className="text-sm text-ink-muted">
-          <strong>You cannot write yet.</strong> {refusal.detail}{" "}
+          <strong>{WRITE_REFUSED}</strong> {refusal.detail}{" "}
           {refusal.verifyUrl && (
             <a className={LINK} href={refusal.verifyUrl}>Verify your email</a>
           )}
@@ -435,7 +446,8 @@ export default function Account(
   const [refusal, setRefusal] = useState<
     { detail: string; verifyUrl?: string } | null
   >(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useNotice();
+  const announce = useAnnounce();
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -464,6 +476,7 @@ export default function Account(
   if (isLoading || !isAuthenticated) {
     return (
       <>
+        <title>{pageTitle("Your account")}</title>
         <p className="text-sm text-ink-muted">
           {isLoading
             ? "Checking whether you are signed in…"
@@ -475,7 +488,7 @@ export default function Account(
             disabled={isLoading}
             onClick={() => login()}
           >
-            Sign in with your Udibo Identity tenant
+            Sign in
           </Button>{" "}
           <a className={LINK} href={accountLinks.signUp}>Create an account</a>
         </p>
@@ -485,6 +498,7 @@ export default function Account(
 
   return (
     <>
+      <title>{pageTitle("Your account")}</title>
       <div className="flex justify-end">
         <Button
           type="button"
@@ -578,9 +592,12 @@ export default function Account(
               (result.body as { note: Note }).note,
             ]);
           } else if (result.status === 403) {
-            setRefusal(
-              result.body as { detail: string; verifyUrl?: string },
-            );
+            const refused = result.body as {
+              detail: string;
+              verifyUrl?: string;
+            };
+            setRefusal(refused);
+            announce(`${WRITE_REFUSED} ${refused.detail}`);
           }
         }}
         onPublish={async (note) => {
