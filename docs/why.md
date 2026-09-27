@@ -76,8 +76,8 @@ that one stays a quickstart. It is yours to keep, rewrite or delete.
 
 The notification-email example shows an application-owned operation that needs
 recent MFA. This unverified contact preference is stored in this starter's
-in-memory data store. It never changes the Udibo sign-in or recovery address,
-and it sends no messages.
+PostgreSQL database, keyed by the signed-in subject. It never changes the
+identity sign-in or recovery address, and it sends no messages.
 
 1. The app reads `GET /api/notification-email`. The API introspects the current
    credential and requires `acr === "urn:udibo:acr:mfa"` with an integer
@@ -100,9 +100,8 @@ an old event fresh. Missing, future, fractional or weaker evidence is refused.
 Tokens stay in the BFF and password/TOTP entry stays on the tenant's hosted
 pages; existing account-management proof requirements still apply.
 
-Replace the example store with a persistent subject-scoped store before using
-the setting in a real product. Verify delivery addresses before sending
-sensitive notifications.
+Keep the subject-scoped reads and writes when adapting this setting for your
+product. Verify delivery addresses before sending sensitive notifications.
 
 ## What a token tells you, and what it does not
 
