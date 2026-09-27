@@ -3,8 +3,7 @@
  * from `@udibo/oauth2/testing`. They start the app as a subprocess configured
  * the way the README configures it, on a throwaway database created on
  * `DATABASE_URL`'s server, and drive it as a browser and as an API client.
- * The account screens call the tenant's account API, which the fake does not
- * model; test them against a real tenant.
+ * The fake also models the account API used by the demo.
  *
  * @module
  */

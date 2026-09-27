@@ -2,9 +2,8 @@
 
 ## Get a copy
 
-Choose **Use this template** on
-[udibo/b2c-app-starter](https://github.com/udibo/b2c-app-starter) to start a
-repository of your own, or clone it:
+This repository is private during beta. If you have access, clone it to start
+your project:
 
 ```bash
 git clone https://github.com/udibo/b2c-app-starter.git my-app
@@ -31,7 +30,8 @@ releases the day they ship; the second gives the build the local `node_modules`
 its Tailwind toolchain loads a native addon from. This repository's CI runs the
 same install, check, build and `deno task test` on every change.
 
-Then follow the [README](README.md) to point it at your tenant.
+Try `deno task demo`, then follow the [README](README.md) to connect your
+tenant.
 
 ## Rename
 
@@ -52,6 +52,12 @@ Then follow the [README](README.md) to point it at your tenant.
   name they can change.
 - **`routes/index.tsx`.** Replace the account page's product half with yours;
   keep the account area if you want one.
+
+## Delete once you have a tenant
+
+Delete `demo.ts`, `demo.test.ts`, the `demo` task and permission set in
+`deno.json`, and `demo.test.ts` from the `test` task. The application does not
+import them. Keep `app.test.ts` and its fake-tenant tests.
 
 ## Keep
 
@@ -74,14 +80,16 @@ nothing else. Grow them with your routes.
 
 The fake answers what an app asks a tenant for — sign-in, introspection,
 UserInfo, memberships and `/api/check` — and Udibo runs one contract suite
-against both it and the real identity service, so the two answer alike. It does
-not model your tenant's account API or a second factor, so the account screens
-and the reauthentication step are covered only as far as their refusals; test
-those against a real tenant.
+against both it and the real identity service, so the two answer alike. It also
+models the account API used by the demo. It does not send email, provide hosted
+account pages, or complete a second factor; test those flows against a real
+tenant. Notification email remains refused in the demo, including after
+reauthentication.
 
 ## What is where
 
 ```text
+demo.ts              # removable local demo bootstrap
 config.ts            # the five environment values, read once at startup
 oauth2/
   server.ts          # server-only: discovery client + BFF + introspection resource server
