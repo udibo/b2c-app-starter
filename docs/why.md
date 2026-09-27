@@ -53,11 +53,11 @@ that one stays a quickstart. It is yours to keep, rewrite or delete.
   the whole authorization model: `GET /api/notes` answers with the caller's own
   notes, and a note belonging to somebody else answers `404` exactly as an
   unknown id does.
-- **Unlocks a paid capability from the `permissions` claim**
+- **Unlocks a permission-gated capability from the `permissions` claim**
   ([`/docs/identity/permissions`](https://www.udibo.com/docs/identity/permissions)).
   Publishing reads the claim off the **introspected token**, never off the
   session copy the browser holds — see _Two answers, one of them stale_ below,
-  because the difference is a paying customer being refused.
+  because the difference is a newly authorized person being refused.
 - **Signs out of your tenant, not just of itself.** `rpInitiatedLogout` is on,
   so `/auth/logout` clears this app's session and then sends the browser to your
   tenant's end-session endpoint. Without it the next sign-in is silent and the
@@ -135,10 +135,10 @@ a button out — and never authorize from it.
 The **`permissions` claim on the introspected token** is what
 `resourceServer.protect()` puts on the request, and with the opaque access
 tokens your tenant issues by default it is resolved when the token is
-introspected rather than when it was minted. So a plan granted a minute ago is
-already in it: this app's Publish route answers `200` for somebody whose cached
-projection still says no, with no second call and no fresh sign-in. Its suite
-pins exactly that pair.
+introspected rather than when it was minted. So a permission granted a minute
+ago is already in it: this app's Publish route answers `200` for somebody whose
+cached projection still says no, with no second call and no fresh sign-in. Its
+suite pins exactly that pair.
 
 Two things change that, and both are worth knowing before you rely on it:
 

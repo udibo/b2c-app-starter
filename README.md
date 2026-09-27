@@ -1,11 +1,49 @@
-# b2c-app
+# Consumer app starter
 
-A small, cloneable **consumer app** on
-[Juniper](https://github.com/udibo/juniper) (SSR React on Deno), signed in
-against a **Udibo Identity tenant** through its real protocol surface. People
-sign themselves up; there are no organizations, no invitations and no
-administrators in it. It is a starting point, not a product: one feature, its
-own Postgres, and a `data/` directory of example rows you replace with yours.
+A personal notes app on Deno, React and Postgres. Try it without an account,
+then connect your own identity tenant and replace the example notes with your
+product's data.
+
+## Try it locally
+
+With Deno and Docker installed, run these commands from your copy:
+
+```bash
+deno install
+```
+
+```bash
+docker compose up -d
+```
+
+```bash
+deno task demo
+```
+
+Open the printed loopback URL and choose **Sign in**. The task builds the app,
+creates a separate `b2c_app_demo` database, applies its migrations, and runs
+against a local stand-in Udibo Identity tenant. No account or client credentials
+are needed.
+
+| Persona         | What to try                                                                                             |
+| --------------- | ------------------------------------------------------------------------------------------------------- |
+| `ada` (default) | Verified email and permission to publish. Create a note and publish it.                                 |
+| `ben`           | Unverified email and no publishing permission. Read his own notes; creating and publishing are refused. |
+
+Stop with Ctrl-C and run `deno task demo ben` to switch person. Notes and their
+published state persist across restarts; `deno task demo --reset` recreates only
+the demo database. For a custom `DATABASE_URL`, the task appends `_demo` to its
+literal database name, which must be 1–58 UTF-8 bytes. It never resets the
+database your configuration names.
+
+Account preferences, devices and linked-account APIs work locally. Identity
+changes reset on restart. The stand-in signs in without a password or consent
+screen; it sends no email and provides no hosted verification, password or
+security pages. It cannot complete MFA, so notification email remains protected
+even after choosing **Sign in again**. Connect a real tenant below to exercise
+those flows.
+
+## What you get
 
 Its subject is the **application half** of a consumer account — the code you
 write, as opposed to what you configure. Everything a person meets while signing
@@ -38,8 +76,7 @@ You need a Udibo Identity tenant. In the dashboard (`/identity/{tenantId}`):
    on your tenant's page instead of yours. Create a client secret and keep both
    values.
 2. **Access control → Permissions**: register `notes:publish`.
-3. **Access control → Roles**: create a role carrying `notes:publish` — the paid
-   plan.
+3. **Access control → Roles**: create a role carrying `notes:publish`.
 4. **Settings**: leave sign-up open, and turn on whichever of social sign-in,
    passwordless and two-factor you want people to meet. None of them changes
    this app.
@@ -77,7 +114,7 @@ back. The account page shows what the app knows about you, the preferences you
 can edit, the devices you are signed in on, the accounts you can sign in with,
 your notes, the write path the verification gate holds shut until you click the
 link in your inbox, and a Publish button that refuses until somebody assigns you
-the paid-plan role — after which it works on your very next click, with no new
+the publishing role — after which it works on your very next click, with no new
 sign-in. Sign in from a second browser to watch the device list grow, and sign
 that one out from the first.
 

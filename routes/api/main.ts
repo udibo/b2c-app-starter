@@ -17,7 +17,7 @@
  * - `POST /notes/:noteId/publish` reads the entitlement from the
  *   **`permissions` claim on the introspected token** — never from the session
  *   projection the browser holds, which was computed once at sign-in. The
- *   difference is a plan granted since: the projection still says no and this
+ *   difference is a permission granted since: the projection still says no and this
  *   route already says yes.
  * - Every route refuses a credential with **no person behind it**. A bearer
  *   token reaches these routes with no session cookie, and a
@@ -215,8 +215,7 @@ app.post("/notes/:noteId/publish", async (c) => {
   if (!user.permissions.includes(PUBLISH_PERMISSION)) {
     return c.json({
       error: "forbidden",
-      detail:
-        "Publishing is part of the paid plan. This is your tenant's answer for the credential on this request, so an upgrade a moment ago already counts.",
+      detail: "You do not have permission to publish this note.",
       decidedBy: "permissions claim",
     }, 403);
   }
