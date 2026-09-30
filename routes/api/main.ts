@@ -23,9 +23,9 @@
  *   token reaches these routes with no session cookie, and a
  *   `client_credentials` one carries an application rather than an account.
  * - Every route refuses a credentialed request carrying **no `x-csrf`
- *   header**, at the mount below. The session cookie is `SameSite=Strict` and
- *   so does not travel cross-site; this is the layer for what that misses, a
- *   sibling subdomain being the same *site*.
+ *   header**, at the mount below. The session cookie is `SameSite=Lax` and so
+ *   does not travel on a cross-site post or fetch; this is the layer for what
+ *   that misses, a sibling subdomain being the same *site*.
  *
  * A note the caller does not own answers `404` exactly as an unknown id does,
  * on both routes that take an id, so the pair cannot be used to learn which

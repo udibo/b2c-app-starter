@@ -6,8 +6,49 @@ import { Client } from "@udibo/juniper/client";
 export const client = new Client({
   path: "/",
   main: await import("./routes/main.tsx"),
+  server: {
+    loader: true,
+  },
   index: () => import("./routes/index.tsx"),
   serverIndex: {
     loader: true,
   },
+  catchall: () => import("./routes/[...].tsx"),
+  serverCatchall: {
+    loader: true,
+  },
+  children: [
+    {
+      path: "notes",
+      main: () => import("./routes/notes/main.tsx"),
+      index: () => import("./routes/notes/index.tsx"),
+      children: [
+        {
+          path: ":noteId",
+          main: () => import("./routes/notes/[noteId].tsx"),
+        },
+      ],
+    },
+    {
+      path: "settings",
+      main: () => import("./routes/settings/main.tsx"),
+      index: () => import("./routes/settings/index.tsx"),
+      serverIndex: {
+        loader: true,
+      },
+      children: [
+        {
+          path: "notifications",
+          main: () => import("./routes/settings/notifications.tsx"),
+        },
+        {
+          path: "security",
+          main: () => import("./routes/settings/security.tsx"),
+          server: {
+            loader: true,
+          },
+        },
+      ],
+    },
+  ],
 });

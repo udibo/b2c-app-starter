@@ -40,8 +40,8 @@ Account preferences, devices and linked-account APIs work locally. Identity
 changes reset on restart. The stand-in signs in without a password or consent
 screen; it sends no email and provides no hosted verification, password or
 security pages. It cannot complete MFA, so notification email remains protected
-even after choosing **Sign in again**. Connect a real tenant below to exercise
-those flows.
+even after choosing **Confirm your identity**. Connect a real tenant below to
+exercise those flows.
 
 ## What you get
 
@@ -93,13 +93,23 @@ docker compose up -d
 deno task db:migrate
 ```
 
-And start the app:
+Create an untracked `.env.local` file with your tenant configuration:
+
+```dotenv
+UDIBO_ISSUER=https://<your-tenant-id>.udibo.com
+UDIBO_CLIENT_ID=<application id>
+UDIBO_CLIENT_SECRET=<client secret>
+```
+
+Keep secrets in `.env.local`; `.env` contains only local development defaults.
+The development and migration tasks load both files, with `.env.local` taking
+precedence. Environment variables you already exported take precedence over both
+files. `.env.local` is excluded from Git and the container image.
+
+Then start the app at `http://localhost:8008`:
 
 ```bash
-UDIBO_ISSUER=https://<your-tenant-id>.udibo.com \
-UDIBO_CLIENT_ID=<application id> \
-UDIBO_CLIENT_SECRET=<client secret> \
-deno task dev    # http://localhost:8008
+deno task dev
 ```
 
 `APP_ORIGIN` and `DATABASE_URL` are set in `.env` for local development.
@@ -109,14 +119,21 @@ notes and notification address, never anything of your tenant's. All five values
 are read at startup, so a missing one fails the boot rather than the first
 request that needed it.
 
-Click **Create an account**, sign up on your tenant's hosted page, and come
-back. The account page shows what the app knows about you, the preferences you
-can edit, the devices you are signed in on, the accounts you can sign in with,
-your notes, the write path the verification gate holds shut until you click the
-link in your inbox, and a Publish button that refuses until somebody assigns you
-the publishing role — after which it works on your very next click, with no new
-sign-in. Sign in from a second browser to watch the device list grow, and sign
-that one out from the first.
+Choose **Get started**, complete sign-up, and return to **Notes**. Verify your
+email before creating a note. Open a note to publish it; publishing needs the
+`notes:publish` permission. After assigning the role, refresh the page to update
+the available action; no new sign-in is needed, and the API checks the current
+permission on every publish request.
+
+**Settings → Profile** shows your account details and saves your preferred
+display name. **Notifications** requires fresh two-factor confirmation before
+reading or changing the app's notification address. **Security** lists devices
+and sign-in methods, with confirmations before signing out other devices or
+disconnecting an account. Password, two-factor and connected-app links offer a
+return to `/settings/security`.
+
+Sign in from a second browser to see both devices, then sign the other one out.
+The account menu's **Sign out** ends the current login.
 
 ## Deploy it
 
@@ -141,6 +158,7 @@ docker run --rm -e DATABASE_URL=<postgres url> b2c-app deno task db:migrate
 
 ```bash
 docker run -p 8008:8008 \
+  -e APP_ENV=production \
   -e APP_ORIGIN=https://app.example.com \
   -e UDIBO_ISSUER=https://<your-tenant-id>.udibo.com \
   -e UDIBO_CLIENT_ID=<application id> \
@@ -149,14 +167,18 @@ docker run -p 8008:8008 \
   b2c-app
 ```
 
-`.dockerignore` keeps `.env` out of the image, so a value you forget to set
-fails the boot rather than falling back to the development default in `.env`.
+The image runs as the unprivileged `deno` user. Its health check calls
+`/healthz`, which returns `ok` without contacting your tenant or database.
+`serve:prod` sets production mode and loads no env files; `.dockerignore` keeps
+both `.env` and `.env.local` out of the image. Missing required values fail at
+startup, and unexpected server error details stay out of browser responses.
 
 ### With Deno Deploy
 
-1. Create an app in your Deno Deploy organization and set the values above in
-   its environment. `DATABASE_URL` must be a Postgres that Deno Deploy can
-   reach.
+1. Create an app in your Deno Deploy organization and set the six values above
+   in its environment. `DATABASE_URL` must be a Postgres that Deno Deploy can
+   reach. Set `APP_ENV=production` explicitly; use `deno task serve:prod` as the
+   runtime command.
 2. Build for production:
 
    ```bash

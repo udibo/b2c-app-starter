@@ -135,7 +135,7 @@ async function main(): Promise<void> {
     "Restart with another name to switch person: deno task demo ben",
     "As ada, create and publish a note. As ben, writing and publishing are refused.",
     "Account preferences and devices work locally. Hosted account pages and email are not provided.",
-    "The demo cannot complete MFA. Notification email stays protected, including after signing in again.",
+    "The demo cannot complete MFA. Notification email stays protected, even after Confirm your identity.",
     "Use --reset to recreate only the demo database. Identity changes reset on restart.",
     "Ctrl-C stops the demo.",
   ].join("\n"));
