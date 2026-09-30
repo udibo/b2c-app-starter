@@ -8,7 +8,12 @@
  * @module
  */
 
-import { assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertFalse,
+  assertStringIncludes,
+} from "@std/assert";
 import { afterAll, beforeAll, describe, it } from "@std/testing/bdd";
 import { Client } from "pg";
 
@@ -307,12 +312,20 @@ describe("the b2c app", () => {
       body: JSON.stringify({ title }),
     });
 
+  it("serves health checks without authentication even with an unrelated Host", async () => {
+    const response = await fetch(`${appOrigin}/healthz`, {
+      headers: { host: "health.example" },
+    });
+    assertEquals(response.status, 200);
+    assertEquals(await response.text(), "ok");
+  });
+
   it("names itself from brand.ts in its page title and its API realm, and serves its favicon", async () => {
     const page = await fetch(`${appOrigin}/`);
     const html = await page.text();
     assertStringIncludes(
       html,
-      `<title>${escapedHtml(pageTitle("Your account"))}</title>`,
+      `<title>${escapedHtml(pageTitle())}</title>`,
     );
     assertStringIncludes(html, '<link rel="icon" href="/favicon.svg"');
 
@@ -333,6 +346,68 @@ describe("the b2c app", () => {
     );
   });
 
+  it("renders the landing and protects notes and settings before JavaScript", async () => {
+    const landing = await fetch(`${appOrigin}/`);
+    const html = await landing.text();
+    assertStringIncludes(html, "Get started");
+    assertStringIncludes(html, "/auth/login?prompt=create");
+    assertStringIncludes(html, 'href="/auth/login"');
+    assertEquals(html.match(/<h1[\s>]/g)?.length, 1);
+    assertStringIncludes(html, "A place for your next idea</h1>");
+    assertFalse(html.includes("Loading…"));
+    assertFalse(html.includes("Checking whether you are signed in"));
+    assertFalse(html.includes("How this page was authorized"));
+    for (
+      const path of [
+        "/notes",
+        "/notes/example",
+        "/settings",
+        "/settings/notifications",
+        "/settings/security",
+      ]
+    ) {
+      const response = await fetch(`${appOrigin}${path}?from=bookmark`, {
+        redirect: "manual",
+      });
+      await response.body?.cancel();
+      assertEquals(response.status, 302);
+      assertEquals(
+        response.headers.get("location"),
+        `/auth/login?return_to=${encodeURIComponent(`${path}?from=bookmark`)}`,
+      );
+    }
+  });
+
+  it("answers an unknown page with the not-found page and a way home", async () => {
+    const response = await fetch(`${appOrigin}/nope`);
+    const html = await response.text();
+    assertEquals(response.status, 404);
+    assertEquals(html.match(/<h1[\s>]/g)?.length, 1);
+    assertStringIncludes(html, "Page not found</h1>");
+    assertStringIncludes(html, 'href="/"');
+  });
+
+  it("takes a signed-in landing visitor to notes and returns hosted security flows to settings", async () => {
+    tenant.signInAs("ada");
+    const browser = new Browser();
+    const signedIn = await browser.follow(`${appOrigin}/auth/login`);
+    await signedIn.body?.cancel();
+    const landing = await browser.fetch(`${appOrigin}/`);
+    await landing.body?.cancel();
+    assertEquals(landing.status, 302);
+    assertEquals(landing.headers.get("location"), "/notes");
+    const security = await browser.fetch(`${appOrigin}/settings/security`);
+    const html = await security.text();
+    assertEquals(security.status, 200);
+    const back = encodeURIComponent(`${appOrigin}/settings/security`);
+    assertStringIncludes(html, `${tenant.issuer}/security?return_to=${back}`);
+    assertStringIncludes(
+      html,
+      `${tenant.issuer}/connected-apps?return_to=${back}`,
+    );
+    assertFalse(html.includes("How this page was authorized"));
+  });
+
   it("signs a person in through the tenant and back to a session of their own", async () => {
     tenant.signInAs("ada");
     const browser = new Browser();
@@ -344,6 +419,30 @@ describe("the b2c app", () => {
     const body = await session.json();
     assertEquals(body.isAuthenticated, true);
     assertEquals(body.user.sub, "ada");
+  });
+
+  it("sends the session cookie on the navigation back from the tenant", async () => {
+    tenant.signInAs("ada");
+    const browser = new Browser();
+    let url = `${appOrigin}/notes`;
+    let callback: Response | null = null;
+    for (let hop = 0; hop < 10 && !callback; hop++) {
+      const response = await browser.fetch(url);
+      await response.body?.cancel();
+      if (url.startsWith(`${appOrigin}/auth/callback`)) callback = response;
+      else url = new URL(response.headers.get("location")!, url).href;
+    }
+    assert(callback, "sign-in never reached this app's callback");
+    assertEquals(callback.headers.get("location"), "/notes");
+    const cookies = callback.headers.getSetCookie();
+    assert(cookies.length > 0, "the callback set no session cookie");
+    for (const cookie of cookies) {
+      assertStringIncludes(
+        cookie.toLowerCase(),
+        "samesite=lax",
+        "a SameSite=Strict session cookie is withheld on the tenant's redirect back, so the guarded page sends the person to sign in again, forever",
+      );
+    }
   });
 
   it("reads the person's profile from UserInfo, not from the token", async () => {
@@ -390,5 +489,31 @@ describe("the b2c app", () => {
     });
     assertEquals(status, 403);
     assertEquals(body.error, "reauthentication_required");
+  });
+});
+
+Deno.test("hides developer diagnostics when APP_ENV is unset", async () => {
+  const { code, stdout, stderr } = await new Deno.Command(Deno.execPath(), {
+    args: [
+      "eval",
+      'Deno.env.delete("APP_ENV"); const { loader } = await import("./routes/main.ts"); console.log(JSON.stringify(loader({ request: new Request("http://127.0.0.1/") })));',
+    ],
+    cwd: import.meta.dirname,
+    env: {
+      APP_ENV: "",
+      APP_ORIGIN: "http://127.0.0.1:1",
+      UDIBO_ISSUER: "http://127.0.0.1:1",
+      UDIBO_CLIENT_ID: "loader-test",
+      UDIBO_CLIENT_SECRET: "loader-test-secret",
+      DATABASE_URL: "postgres://loader-test@127.0.0.1:1/loader_test",
+      OTEL_DENO: "false",
+    },
+    stdout: "piped",
+    stderr: "piped",
+  }).output();
+  assertEquals(code, 0, new TextDecoder().decode(stderr));
+  assertEquals(JSON.parse(new TextDecoder().decode(stdout)), {
+    hasSession: false,
+    isDevelopment: false,
   });
 });

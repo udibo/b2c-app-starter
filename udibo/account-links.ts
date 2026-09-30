@@ -49,9 +49,9 @@ export interface AccountLinks {
   verifyEmail: string;
 }
 
-function hosted(path: string): string {
+function hosted(path: string, returnPath = "/"): string {
   return `${UDIBO_ISSUER}${path}?return_to=${
-    encodeURIComponent(`${APP_ORIGIN}/`)
+    encodeURIComponent(`${APP_ORIGIN}${returnPath}`)
   }`;
 }
 
@@ -59,8 +59,8 @@ function hosted(path: string): string {
 export function accountLinks(): AccountLinks {
   return {
     signUp: `${APP_ORIGIN}/auth/login?prompt=create`,
-    security: hosted("/security"),
-    connectedApps: hosted("/connected-apps"),
+    security: hosted("/security", "/settings/security"),
+    connectedApps: hosted("/connected-apps", "/settings/security"),
     verifyEmail: hosted("/profile"),
   };
 }

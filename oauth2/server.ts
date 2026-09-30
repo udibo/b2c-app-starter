@@ -23,13 +23,16 @@
  * this app's session and then sends the browser to the tenant's
  * `end_session_endpoint`, which ends the login session behind it.
  *
- * Two defaults are deliberately left alone, and they stack. The session cookie
- * is `HttpOnly` and `SameSite=Strict`, so a browser does not attach it to a
- * cross-site request at all — that is the primary defense, and narrowing it is
- * the change to think hardest about. Behind it, the toolkit requires an
- * `x-csrf` header on every credentialed request, which covers what `SameSite`
- * does not: a sibling subdomain is the *same site*, so a request from one
- * carries the cookie, and a client that ignores the attribute carries it too.
+ * Two protections stack. The session cookie is `HttpOnly` and `SameSite=Lax`,
+ * so a browser does not attach it to a cross-site form post or fetch. That is
+ * narrowed from the toolkit's `Strict` on purpose: the landing page and the
+ * Notes and Settings guards read the cookie on the navigation coming back from
+ * the tenant, and a browser withholds a `Strict` cookie across that whole
+ * redirect chain, which would send a person who just signed in to sign in
+ * again, forever. Behind it, the toolkit requires an `x-csrf` header on every
+ * credentialed request, which covers what `SameSite` does not: a sibling
+ * subdomain is the *same site*, so a request from one carries the cookie, and
+ * a client that ignores the attribute carries it too. Leave the header on.
  *
  * @module
  */
@@ -131,7 +134,7 @@ export const bff: HonoBff = new HonoBff({
       permissions: token.user.permissions,
     };
   },
-  cookie: { secure: APP_ORIGIN.startsWith("https:") },
+  cookie: { secure: APP_ORIGIN.startsWith("https:"), sameSite: "Lax" },
 });
 
 /** Starts a stronger authorization request using the ordinary callback and its shared state store. */
@@ -142,5 +145,5 @@ export const reauthenticate: Handler = new HonoBff({
   defaultReturnTo: "/",
   scope: "openid profile email",
   extraParams: { max_age: "300", acr_values: "urn:udibo:acr:mfa" },
-  cookie: { secure: APP_ORIGIN.startsWith("https:") },
+  cookie: { secure: APP_ORIGIN.startsWith("https:"), sameSite: "Lax" },
 }).loginHandler();

@@ -10,9 +10,9 @@ that one stays a quickstart. It is yours to keep, rewrite or delete.
   `{UDIBO_ISSUER}/.well-known/oauth-authorization-server` (RFC 8414) and runs
   the authorization-code flow through `@udibo/oauth2`'s Hono BFF. Tokens live
   server-side behind an HttpOnly cookie and never reach the browser. The
-  signed-out page's second call to action starts the same flow with
-  `prompt=create`, so "Create an account" begins at your tenant's sign-up page
-  and finishes on the callback that signed-in visitors use. The BFF explicitly
+  signed-out page's primary call to action starts the same flow with
+  `prompt=create`, so "Get started" begins at your tenant's sign-up page and
+  finishes on the callback that signed-in visitors use. The BFF explicitly
   allows `prompt` through `forwardedParams`; its scope stays server-configured.
 - **Reads the person's profile from UserInfo, not from the token.** The name,
   the address and whether it is verified are **not** access-token claims — see
@@ -41,11 +41,13 @@ that one stays a quickstart. It is yours to keep, rewrite or delete.
   ends with a secret or another provider's redirect, which is the whole reason
   hosted sign-in exists. Two more cover what the account API does not answer at
   all: revoking a third-party grant, and resending a verification email. All
-  three carry `return_to`, this app's origin, and the hosted pages honour it:
-  their header renders a "Continue to" link back here. It is a way back, not a
-  redirect — the person finishes on the hosted page and chooses to return. A
-  value your tenant has no registration for is dropped rather than followed, and
-  the header offers your registered application instead.
+  three carry `return_to`: security and connected apps return to
+  `/settings/security`, and email verification returns to the app origin. The
+  hosted pages honour it: their header renders a "Continue to" link back here.
+  It is a way back, not a redirect — the person finishes on the hosted page and
+  chooses to return. A value your tenant has no registration for is dropped
+  rather than followed, and the header offers your registered application
+  instead.
 - **Gates writing on a verified address.** `POST /api/notes` refuses unless the
   tenant says the address is proven, and points at the hosted page that resends
   the link. A missing claim counts as unverified.
@@ -66,11 +68,19 @@ that one stays a quickstart. It is yours to keep, rewrite or delete.
   authenticates fine and names an application rather than an account; every
   route under `/api` refuses it.
 - **Refuses a credentialed request with no CSRF header.** The
-  backend-for-frontend's session cookie is `HttpOnly` and `SameSite=Strict`, so
-  a cross-site form post does not carry it — and the `x-csrf` header the toolkit
+  backend-for-frontend's session cookie is `HttpOnly` and `SameSite=Lax`, so a
+  cross-site form post does not carry it — and the `x-csrf` header the toolkit
   requires by default sits behind that for what `SameSite` does not cover: a
   sibling subdomain counts as the _same_ site, and not every client honors the
   attribute. Leave both on.
+- **Keeps the session cookie `SameSite=Lax`, not the toolkit's `Strict`.** A
+  browser withholds a `Strict` cookie on the whole redirect chain coming back
+  from your tenant. The Notes and Settings guards and the landing page read the
+  cookie on that very request, so with `Strict` a person who signs in from
+  `/notes` is sent to sign in again, and loops until the browser gives up. The
+  same happens returning from your tenant's hosted pages and from confirming
+  your identity. `Lax` rides a top-level navigation and still stays off a
+  cross-site form post.
 
 ## Reauthenticate before a sensitive change
 
@@ -82,10 +92,10 @@ identity sign-in or recovery address, and it sends no messages.
 1. The app reads `GET /api/notification-email`. The API introspects the current
    credential and requires `acr === "urn:udibo:acr:mfa"` with an integer
    `auth_time` between now and 300 seconds ago.
-2. On refusal, the page offers **Sign in again**. `/auth/reauthenticate` pins
-   `max_age=300` and `acr_values=urn:udibo:acr:mfa` on the server. Browser query
-   parameters cannot weaken them. It uses the ordinary BFF callback and the same
-   DirectClient authorization-request storage.
+2. On refusal, the page offers **Confirm your identity**. `/auth/reauthenticate`
+   pins `max_age=300` and `acr_values=urn:udibo:acr:mfa` on the server. Browser
+   query parameters cannot weaken them. It uses the ordinary BFF callback and
+   the same DirectClient authorization-request storage.
 3. The tenant runs its hosted sign-in and MFA policy. Optional enrollment may be
    declined; the requested ACR is only a preference, so the app keeps the form
    locked unless the returned credential actually proves MFA.
@@ -233,3 +243,19 @@ The root middleware uses `requestLogger()` from `@udibo/oauth2/hono/log`.
 Request and response lines retain paths and parameter names while redacting
 every query value, including callback `code` and `state`. Configure proxy and
 tracing logs separately.
+
+## Product pages
+
+The landing renders before JavaScript and starts sign-up through the BFF. Cookie
+presence directs navigation to Notes; it is not an authorization decision. Notes
+and settings are guarded for navigation, and every API request independently
+checks the current credential. The shell loads profile data through `/api/me`.
+
+Pages distinguish loading, failure and empty data. Mutations keep the draft on
+failure, prevent duplicate submissions, and announce their results. A refused
+value shows its error in its field and moves focus there. Destructive device and
+sign-in-method actions require confirmation; after a row is removed, focus moves
+to the row that took its place, or to the list heading. Opening a note moves
+focus to its title. Account refusals map stable reason codes to product copy.
+Internal diagnostics and permission explanations stay out of the product
+interface, and an unknown address answers 404 with a page that links home.
