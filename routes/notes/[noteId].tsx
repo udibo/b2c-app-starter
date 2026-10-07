@@ -5,6 +5,7 @@ import { useAccount } from "@/components/account-context.tsx";
 import { useApiClient } from "@/components/api-context.ts";
 import type { Note } from "@/components/note.ts";
 import { ResourceState } from "@/components/resource-state.tsx";
+import { useAfterCommit } from "@/components/use-after-commit.ts";
 import { useResource } from "@/components/use-resource.ts";
 import {
   Alert,
@@ -26,6 +27,7 @@ export function NoteDetailView({ noteId }: { noteId: string }) {
   const busy = useRef(false);
   const [notice, setNotice] = useNotice();
   const outcome = useRef<HTMLDivElement>(null);
+  const afterCommit = useAfterCommit();
   const heading = useRef<HTMLDivElement>(null);
   const canPublish = account.data?.permissions.includes("notes:publish") ??
     false;
@@ -94,7 +96,7 @@ export function NoteDetailView({ noteId }: { noteId: string }) {
                     if (result.status === 200) {
                       setNotice("Note published.");
                       await note.reload();
-                      requestAnimationFrame(() => outcome.current?.focus());
+                      afterCommit(() => outcome.current?.focus());
                     } else {setNotice(
                         result.status === 403
                           ? "You do not have permission to publish this note."

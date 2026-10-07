@@ -5,6 +5,7 @@ import { useAccount } from "@/components/account-context.tsx";
 import { useApiClient } from "@/components/api-context.ts";
 import type { Note } from "@/components/note.ts";
 import { ResourceState } from "@/components/resource-state.tsx";
+import { useAfterCommit } from "@/components/use-after-commit.ts";
 import { SignInLink } from "@/components/sign-in-link.tsx";
 import { useResource } from "@/components/use-resource.ts";
 import {
@@ -30,6 +31,7 @@ export default function Notes() {
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
   const input = useRef<HTMLInputElement>(null);
+  const afterCommit = useAfterCommit();
   const [notice, setNotice] = useNotice();
   return (
     <>
@@ -53,7 +55,7 @@ export default function Notes() {
               const result = await send("/api/notes", { title });
               if (result.status === 400) {
                 setTitleError("Give your note a title.");
-                requestAnimationFrame(() => input.current?.focus());
+                afterCommit(() => input.current?.focus());
               } else if (result.status === 201) {
                 setTitle((current) => current === title ? "" : current);
                 setNotice("Note created.");

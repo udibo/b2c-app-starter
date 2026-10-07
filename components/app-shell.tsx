@@ -102,12 +102,12 @@ export function AppShell() {
           <ResourceState resource={account} label="Loading your profile" />
         )}
         {account.data && !account.data.emailVerified && (
-          <Alert>
+          <div className="flex flex-col gap-2">
+            <Alert>Verify your email before creating a note.</Alert>
             <p>
-              Verify your email before creating a note.{" "}
               <Link href="/settings">Review your email</Link>
             </p>
-          </Alert>
+          </div>
         )}
         <div
           className={pathname.startsWith("/settings")

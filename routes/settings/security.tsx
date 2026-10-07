@@ -6,6 +6,7 @@ import { useApiClient } from "@/components/api-context.ts";
 import { deviceLabel, lastActive } from "@/components/device-label.ts";
 import { focusAfterRemoval } from "@/components/focus-after-removal.ts";
 import { ResourceState } from "@/components/resource-state.tsx";
+import { useAfterCommit } from "@/components/use-after-commit.ts";
 import { useResource } from "@/components/use-resource.ts";
 import {
   Alert,
@@ -38,6 +39,7 @@ export function Devices() {
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
   const [notice, setNotice] = useNotice();
+  const afterCommit = useAfterCommit();
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLUListElement>(null);
   async function revoke(): Promise<void> {
@@ -64,7 +66,7 @@ export function Devices() {
         );
         setSelected(null);
         await sessions.reload();
-        requestAnimationFrame(() =>
+        afterCommit(() =>
           focusAfterRemoval(list.current, heading.current, removedIndex)
         );
       } else {setNotice(
@@ -189,6 +191,7 @@ export function SignInMethods({ security }: { security: string }) {
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
   const [notice, setNotice] = useNotice();
+  const afterCommit = useAfterCommit();
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const lastMethod = methods.data && !methods.data.hasPassword &&
@@ -210,7 +213,7 @@ export function SignInMethods({ security }: { security: string }) {
         setNotice("Sign-in method disconnected.");
         setSelected(null);
         await methods.reload();
-        requestAnimationFrame(() =>
+        afterCommit(() =>
           focusAfterRemoval(list.current, heading.current, removedIndex)
         );
       } else {setNotice(

@@ -7,7 +7,10 @@
  * 1. **An OAuth2 client + Hono BFF** — a confidential client that resolves the
  *    tenant's endpoints through RFC 8414 discovery
  *    (`{UDIBO_ISSUER}/.well-known/oauth-authorization-server`) and owns the
- *    browser session cookie. Tokens stay server-side.
+ *    browser session cookie. Tokens stay server-side — in the `sessions`
+ *    table, sealed by `data/session-store.ts` under `SESSION_SECRET`, so a
+ *    session survives a restart and every instance on the database honours
+ *    the same cookie.
  * 2. **A resource server** — validates the session's access token by RFC 7662
  *    introspection, projecting the response into {@link TenantUser}.
  *
@@ -46,10 +49,13 @@ import type { Handler } from "hono";
 import { REALM } from "@/brand.ts";
 import {
   APP_ORIGIN,
+  SESSION_SECRETS,
   UDIBO_CLIENT_ID,
   UDIBO_CLIENT_SECRET,
   UDIBO_ISSUER,
 } from "@/config.ts";
+import { DatabaseSessionStore } from "@/data/session-store.ts";
+import { db } from "@/db/mod.ts";
 
 /** The signed-in person as introspection describes them. */
 export interface TenantUser {
@@ -121,6 +127,7 @@ export const resourceServer = new HonoResourceServer<TenantClient, TenantUser>({
 export const bff: HonoBff = new HonoBff({
   client: oauthClient,
   resourceServer,
+  sessionStore: new DatabaseSessionStore({ db, secrets: SESSION_SECRETS }),
   defaultReturnTo: "/",
   scope: "openid profile email",
   forwardedParams: ["prompt"],

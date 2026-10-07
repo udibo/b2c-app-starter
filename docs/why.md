@@ -244,6 +244,29 @@ Request and response lines retain paths and parameter names while redacting
 every query value, including callback `code` and `state`. Configure proxy and
 tracing logs separately.
 
+## Sessions that survive a restart
+
+The BFF keeps its sessions in this app's own `sessions` table, through
+`data/session-store.ts`, rather than in the toolkit's encrypted cookie. The
+cookie-only store needs no database, and that is the whole of its appeal: its
+`destroy` cannot end a session, because the cookie _is_ the session and a copy
+of it keeps working until it expires — sign-out clears one browser and nothing
+else, and a deployment cannot end a session it has learned is compromised. A row
+in your database can be deleted, so here sign-out is a server-side fact, a
+restart keeps everyone signed in, and every instance on the database answers the
+same cookie. The table is built so that reading it gains an attacker little: the
+cookie value is a 256-bit random secret stored only as its SHA-256, so the rows
+cannot be turned into working cookies, and the session — tokens, claims and all
+— is one AES-256-GCM ciphertext under a key derived from `SESSION_SECRET` with a
+fresh nonce per write, bound to its own row, so the rows cannot be turned into
+tokens either. `SESSION_SECRET` accepts a list so the key can rotate without a
+sign-out: the first entry seals, every entry opens, and the old one can go once
+the 14-day session lifetime has passed. Expired rows are simply ignored by every
+read and purged on the next sign-in, so there is no job to schedule.
+Reauthentication uses the same store: `/auth/reauthenticate` only starts the
+stronger authorization request, and the ordinary callback that finishes it
+writes the new session into this table like any sign-in.
+
 ## Product pages
 
 The landing renders before JavaScript and starts sign-up through the BFF. Cookie

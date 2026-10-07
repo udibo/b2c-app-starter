@@ -99,7 +99,23 @@ Create an untracked `.env.local` file with your tenant configuration:
 UDIBO_ISSUER=https://<your-tenant-id>.udibo.com
 UDIBO_CLIENT_ID=<application id>
 UDIBO_CLIENT_SECRET=<client secret>
+SESSION_SECRET=<session secret>
 ```
+
+`SESSION_SECRET` is yours to generate — at least 32 bytes of real entropy, for
+example:
+
+```bash
+deno eval "console.log(btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))))"
+```
+
+It encrypts the signed-in sessions this app keeps in its database, tokens
+included. To rotate it without signing everyone out, set
+`SESSION_SECRET=<new secret>,<old secret>`: new sessions use the first entry,
+existing ones still open under the second, and after 14 days — the session
+lifetime — every session sealed under the old one has expired and you can drop
+it. [docs/why.md](docs/why.md#sessions-that-survive-a-restart) says why sessions
+live in the database.
 
 Keep secrets in `.env.local`; `.env` contains only local development defaults.
 The development and migration tasks load both files, with `.env.local` taking
@@ -115,7 +131,9 @@ deno task dev
 `APP_ORIGIN` and `DATABASE_URL` are set in `.env` for local development.
 `APP_ORIGIN` must be the origin your redirect URI is registered under;
 `DATABASE_URL` is the Postgres this app keeps its own data in — each person's
-notes and notification address, never anything of your tenant's. All five values
+notes and notification address, never anything of your tenant's. It also holds
+the signed-in sessions, encrypted under `SESSION_SECRET`, so a restart keeps
+people signed in and signing out ends the session on the server. All six values
 are read at startup, so a missing one fails the boot rather than the first
 request that needed it.
 
@@ -163,19 +181,24 @@ docker run -p 8008:8008 \
   -e UDIBO_ISSUER=https://<your-tenant-id>.udibo.com \
   -e UDIBO_CLIENT_ID=<application id> \
   -e UDIBO_CLIENT_SECRET=<client secret> \
+  -e SESSION_SECRET=<session secret> \
   -e DATABASE_URL=<postgres url> \
   b2c-app
 ```
 
 The image runs as the unprivileged `deno` user. Its health check calls
-`/healthz`, which returns `ok` without contacting your tenant or database.
-`serve:prod` sets production mode and loads no env files; `.dockerignore` keeps
-both `.env` and `.env.local` out of the image. Missing required values fail at
-startup, and unexpected server error details stay out of browser responses.
+`/healthz`, which returns `ok` without contacting your tenant or database. The
+image sets production mode and runs `serve:prod`'s command, which loads no env
+files; `.dockerignore` keeps both `.env` and `.env.local` out of the image.
+Missing required values fail at startup, and unexpected server error details
+stay out of browser responses. The build caches every dependency, and the
+container starts with `--cached-only`, so it boots without network access to a
+package registry. A dependency the build did not cache fails the boot and names
+the module.
 
 ### With Deno Deploy
 
-1. Create an app in your Deno Deploy organization and set the six values above
+1. Create an app in your Deno Deploy organization and set the seven values above
    in its environment. `DATABASE_URL` must be a Postgres that Deno Deploy can
    reach. Set `APP_ENV=production` explicitly; use `deno task serve:prod` as the
    runtime command.

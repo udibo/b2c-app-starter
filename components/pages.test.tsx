@@ -312,6 +312,38 @@ describe("consumer page states", () => {
     });
     assertStringIncludes(link.getAttribute("href")!, "/auth/reauthenticate");
     assertFalse(screen.queryByRole("textbox"));
+    assertEquals(
+      link.parentElement!.textContent!.trim(),
+      "Confirm your identity",
+      "the action link stands outside the tinted notice, where its accent colour keeps 4.5:1",
+    );
+  });
+  it("keeps the unverified-email action link outside the tinted notice", async () => {
+    mount(
+      <OAuth2Provider
+        client={browserClient}
+        initialState={{ isAuthenticated: true, user: { sub: "ben" } }}
+      >
+        <Routes>
+          <Route element={<AppShell />}>
+            <Route path="/notes" element={<p>Notes</p>} />
+          </Route>
+        </Routes>
+      </OAuth2Provider>,
+      () =>
+        Promise.resolve({
+          status: 200,
+          body: { ...profile, emailVerified: false },
+        }),
+    );
+    const link = await screen.findByRole("link", { name: "Review your email" });
+    assertEquals(link.getAttribute("href"), "/settings");
+    screen.getByText("Verify your email before creating a note.");
+    assertEquals(
+      link.parentElement!.textContent!.trim(),
+      "Review your email",
+      "the action link stands outside the tinted notice, where its accent colour keeps 4.5:1",
+    );
   });
 });
 describe("consumer writes", () => {
