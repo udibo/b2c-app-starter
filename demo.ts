@@ -108,6 +108,9 @@ async function main(): Promise<void> {
   }
   tenant.signInAs(persona);
 
+  const sessionSecret = btoa(
+    String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))),
+  ).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
   for (
     const [name, value] of Object.entries({
       APP_ENV: "development",
@@ -115,6 +118,7 @@ async function main(): Promise<void> {
       UDIBO_ISSUER: tenant.issuer,
       UDIBO_CLIENT_ID: clientId,
       UDIBO_CLIENT_SECRET: clientSecret,
+      SESSION_SECRET: sessionSecret,
       DATABASE_URL: databaseUrl.href,
     })
   ) Deno.env.set(name, value);

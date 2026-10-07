@@ -46,10 +46,11 @@ tenant.
 ## Replace
 
 - **`db/schema.ts`, `data/`, and `db/migrations/`.** The notes are examples.
-  Write your tables, delete the committed migration, and generate yours with
-  `deno task db:generate initial`. Keep one shape: a row belongs to a
-  **subject**, the person's id from their token, never to an email address or a
-  name they can change.
+  Write your tables, delete the committed migrations, and generate yours with
+  `deno task db:generate initial`. Keep two shapes: the `sessions` table and
+  `data/session-store.ts`, which the BFF keeps your people's sessions in, and
+  the rule that a row belongs to a **subject**, the person's id from their
+  token, never to an email address or a name they can change.
 - **`routes/index.tsx` and `routes/notes/`.** Replace the landing and notes
   pages with your product. `routes/settings/` contains profile, notifications
   and security. Keep its account area if you want one.
@@ -73,6 +74,10 @@ import them. Keep `app.test.ts` and its fake-tenant tests.
   user id on any request.
 - **`config.ts`.** A missing value fails the boot, not the first request that
   needed it.
+- **`data/session-store.ts` and the `sessions` table.** Sessions in your
+  database, encrypted under `SESSION_SECRET`, so a restart keeps people signed
+  in and sign-out ends the session on the server. Replace the store only with
+  one that keeps those two properties.
 
 ## Production configuration
 
@@ -88,9 +93,10 @@ not reach the response.
 Keep `app.test.ts`: `deno task test` runs this starter's own tests, and they
 come with the fork. They start the app against a fake tenant from
 `@udibo/oauth2/testing`, on a throwaway database created on `DATABASE_URL`'s
-server, and cover sign-in, the profile read from UserInfo, and the notes and
-their publish gate. They need a running Postgres — `docker compose up -d` — and
-nothing else. Grow them with your routes.
+server, and cover sign-in and the sessions that survive a restart, the profile
+read from UserInfo, and the notes and their publish gate. They need a running
+Postgres — `docker compose up -d` — and nothing else. Grow them with your
+routes.
 
 The fake answers what an app asks a tenant for — sign-in, introspection,
 UserInfo, memberships and `/api/check` — and Udibo runs one contract suite
@@ -104,7 +110,7 @@ reauthentication.
 
 ```text
 demo.ts              # removable local demo bootstrap
-config.ts            # the five environment values, read once at startup
+config.ts            # the six environment values, read once at startup
 oauth2/
   server.ts          # server-only: discovery client + BFF + introspection resource server
   assurance.ts       # achieved MFA and five-minute freshness policy
@@ -121,6 +127,7 @@ db/
 data/
   notes.ts           # this app's domain rows, on Postgres
   notification-email.ts # subject-owned contact setting, separate from identity
+  session-store.ts   # the BFF's sessions, encrypted in the sessions table
 routes/
   main.ts            # root server middleware (logging)
   main.tsx           # root layout — <OAuth2Provider> wraps the app

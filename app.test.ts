@@ -53,14 +53,17 @@ class HeldOrigin {
   readonly #listener = Deno.listen({ hostname: "127.0.0.1", port: 0 });
   readonly #connections = new Set<Deno.Conn>();
   readonly #relays: Promise<void>[] = [];
-  #accepting: Promise<void> = Promise.resolve();
+  #accepting: Promise<void> | undefined;
+  #port = 0;
 
   readonly origin = `http://127.0.0.1:${this.#listener.addr.port}`;
 
+  /** Relays to `port` from now on; calling it again points the same origin at another process. */
   relayTo(port: number): void {
-    this.#accepting = (async () => {
+    this.#port = port;
+    this.#accepting ??= (async () => {
       for await (const client of this.#listener) {
-        this.#relays.push(this.#relay(client, port));
+        this.#relays.push(this.#relay(client, this.#port));
       }
     })();
   }
@@ -106,7 +109,13 @@ function listeningPort(
       new Error(`the app did not print Listening on within ${timeoutMs}ms`),
     ));
   const [echo, scan] = child.stderr.tee();
-  const echoed = echo.pipeTo(Deno.stderr.writable, { preventClose: true });
+  const echoed = (async () => {
+    for await (const chunk of echo) {
+      for (let written = 0; written < chunk.length;) {
+        written += await Deno.stderr.write(chunk.subarray(written));
+      }
+    }
+  })();
   (async () => {
     let text = "";
     for await (const chunk of scan.pipeThrough(new TextDecoderStream())) {
@@ -132,6 +141,11 @@ async function stop(child: Deno.ChildProcess): Promise<void> {
   await child.status;
 }
 
+function base64url(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-")
+    .replace(/\//g, "_").replace(/=+$/, "");
+}
+
 async function onDatabaseServer(sql: string): Promise<void> {
   const maintenance = new URL(Deno.env.get("DATABASE_URL")!);
   maintenance.pathname = "/postgres";
@@ -147,6 +161,10 @@ async function onDatabaseServer(sql: string): Promise<void> {
 /** A cookie jar that follows redirects itself, so each hop's cookies land. */
 class Browser {
   #cookies = new Map<string, string>();
+
+  cookie(name: string): string | undefined {
+    return this.#cookies.get(name);
+  }
 
   async fetch(url: string, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
@@ -199,14 +217,51 @@ describe("the b2c app", () => {
   let tenantServer: Deno.HttpServer<Deno.NetAddr>;
   let app: Deno.ChildProcess;
   let appStderr: Promise<void>;
+  let appEnv: Record<string, string>;
   let heldOrigin: HeldOrigin;
   let appOrigin: string;
+  const sessionSecret = base64url(crypto.getRandomValues(new Uint8Array(32)));
   const databaseName = `b2c_app_test_${crypto.randomUUID().slice(0, 8)}`;
+  /** Every access token the app has presented to the tenant for introspection. */
+  const introspected = new Set<string>();
+
+  /** Starts the app the way the README configures it, on an OS-assigned port. */
+  async function startApp(
+    env: Record<string, string>,
+  ): Promise<
+    { child: Deno.ChildProcess; port: number; echoed: Promise<void> }
+  > {
+    const child = new Deno.Command(Deno.execPath(), {
+      args: ["run", "-P=serve", "--env-file", "main.ts"],
+      cwd: import.meta.dirname,
+      env: { ...env, DENO_SERVE_ADDRESS: "tcp:127.0.0.1:0" },
+      stdout: "null",
+      stderr: "piped",
+    }).spawn();
+    const listening = listeningPort(child, 30_000);
+    return { child, port: await listening.port, echoed: listening.echoed };
+  }
+
+  /** Replaces the running app with one started from `env`, on the same origin and database. */
+  async function restartApp(env: Record<string, string>): Promise<void> {
+    await stop(app);
+    await appStderr;
+    const started = await startApp(env);
+    app = started.child;
+    appStderr = started.echoed;
+    heldOrigin.relayTo(started.port);
+  }
 
   async function setUp(): Promise<void> {
     tenantServer = Deno.serve(
       { hostname: "127.0.0.1", port: 0, onListen() {} },
-      (request) => tenant.fetch(request),
+      async (request) => {
+        if (new URL(request.url).pathname === "/api/oauth2/introspect") {
+          const token = (await request.clone().formData()).get("token");
+          if (typeof token === "string") introspected.add(token);
+        }
+        return tenant.fetch(request);
+      },
     );
     tenant = await createFakeTenant({
       issuer: `http://127.0.0.1:${tenantServer.addr.port}`,
@@ -241,23 +296,18 @@ describe("the b2c app", () => {
     databaseUrl.pathname = `/${databaseName}`;
     await migrateDatabase(databaseUrl.href);
 
-    app = new Deno.Command(Deno.execPath(), {
-      args: ["run", "-P=serve", "--env-file", "main.ts"],
-      cwd: import.meta.dirname,
-      env: {
-        APP_ORIGIN: appOrigin,
-        UDIBO_ISSUER: tenant.issuer,
-        UDIBO_CLIENT_ID: CLIENT.id,
-        UDIBO_CLIENT_SECRET: CLIENT.secret,
-        DATABASE_URL: databaseUrl.href,
-        DENO_SERVE_ADDRESS: "tcp:127.0.0.1:0",
-      },
-      stdout: "null",
-      stderr: "piped",
-    }).spawn();
-    const listening = listeningPort(app, 30_000);
-    appStderr = listening.echoed;
-    heldOrigin.relayTo(await listening.port);
+    appEnv = {
+      APP_ORIGIN: appOrigin,
+      UDIBO_ISSUER: tenant.issuer,
+      UDIBO_CLIENT_ID: CLIENT.id,
+      UDIBO_CLIENT_SECRET: CLIENT.secret,
+      SESSION_SECRET: sessionSecret,
+      DATABASE_URL: databaseUrl.href,
+    };
+    const started = await startApp(appEnv);
+    app = started.child;
+    appStderr = started.echoed;
+    heldOrigin.relayTo(started.port);
   }
 
   async function tearDown(): Promise<void> {
@@ -490,6 +540,232 @@ describe("the b2c app", () => {
     assertEquals(status, 403);
     assertEquals(body.error, "reauthentication_required");
   });
+
+  const SESSION_COOKIE = "oauth2_session";
+
+  async function signedIn(userId: string) {
+    tenant.signInAs(userId);
+    const browser = new Browser();
+    const landed = await browser.follow(`${appOrigin}/auth/login`);
+    await landed.body?.cancel();
+    assert(browser.cookie(SESSION_COOKIE), "sign-in set the session cookie");
+    return browser;
+  }
+
+  async function sessionOf(
+    browser: Browser,
+    origin = appOrigin,
+  ): Promise<{ isAuthenticated: boolean; user?: { sub: string } }> {
+    const response = await browser.fetch(`${origin}/auth/session`, {
+      headers: { "x-csrf": "1" },
+    });
+    return await response.json();
+  }
+
+  async function sessionWithCookie(
+    value: string,
+  ): Promise<{ isAuthenticated: boolean }> {
+    const response = await fetch(`${appOrigin}/auth/session`, {
+      headers: { "x-csrf": "1", cookie: `${SESSION_COOKIE}=${value}` },
+    });
+    return await response.json();
+  }
+
+  async function signOut(browser: Browser, origin = appOrigin): Promise<void> {
+    const response = await browser.fetch(`${origin}/auth/logout`, {
+      method: "POST",
+      headers: { "x-csrf": "1" },
+    });
+    await response.body?.cancel();
+    assertEquals(response.status, 302);
+  }
+
+  async function notesStatus(browser: Browser): Promise<number> {
+    const response = await browser.fetch(`${appOrigin}/api/notes`, {
+      headers: { "x-csrf": "1" },
+    });
+    await response.body?.cancel();
+    return response.status;
+  }
+
+  async function sessionRows(): Promise<Record<string, unknown>[]> {
+    const client = new Client({ connectionString: appEnv.DATABASE_URL });
+    await client.connect();
+    try {
+      return (await client.query("SELECT * FROM sessions")).rows;
+    } finally {
+      await client.end();
+    }
+  }
+
+  it("keeps the cookie value and the tokens out of the sessions table in the clear", async () => {
+    const browser = await signedIn("ada");
+    assertEquals(await notesStatus(browser), 200);
+    assert(introspected.size > 0, "the app introspected the session's token");
+
+    const rows = await sessionRows();
+    assert(rows.length > 0, "the sign-in wrote a session row");
+    for (const row of rows) {
+      assertEquals(
+        Object.keys(row).sort(),
+        ["data", "expires_at", "id"],
+        "no column holds a token or a claim on its own",
+      );
+      assert(
+        /^[A-Za-z0-9_-]+$/.test(String(row.data)),
+        "the session data is one sealed value",
+      );
+    }
+    const stored = JSON.stringify(rows);
+    assertFalse(stored.includes(browser.cookie(SESSION_COOKIE)!));
+    for (const token of introspected) {
+      assertFalse(stored.includes(token), "an access token is stored as is");
+    }
+    assertFalse(stored.includes("accessToken"));
+  });
+
+  it("ends the session on the server at sign-out, so the old cookie value reads as signed out", async () => {
+    const browser = await signedIn("ada");
+    const cookie = browser.cookie(SESSION_COOKIE)!;
+    const before = (await sessionRows()).length;
+    assertEquals((await sessionWithCookie(cookie)).isAuthenticated, true);
+
+    await signOut(browser);
+
+    assertEquals((await sessionWithCookie(cookie)).isAuthenticated, false);
+    assertEquals((await sessionRows()).length, before - 1);
+  });
+
+  it("answers the same cookie from a second app process on the same database", async () => {
+    const browser = await signedIn("ada");
+    const cookie = browser.cookie(SESSION_COOKIE)!;
+    const second = await startApp(appEnv);
+    const secondOrigin = `http://127.0.0.1:${second.port}`;
+    try {
+      const session = await sessionOf(browser, secondOrigin);
+      assertEquals(session.isAuthenticated, true);
+      assertEquals(session.user?.sub, "ada");
+
+      await signOut(browser, secondOrigin);
+      assertEquals(
+        (await sessionWithCookie(cookie)).isAuthenticated,
+        false,
+        "a sign-out on one process ends the session for the other",
+      );
+    } finally {
+      await stop(second.child);
+      await second.echoed;
+    }
+  });
+
+  it("keeps a person signed in across a restart of the app", async () => {
+    const browser = await signedIn("ada");
+    await restartApp(appEnv);
+    const session = await sessionOf(browser);
+    assertEquals(session.isAuthenticated, true);
+    assertEquals(session.user?.sub, "ada");
+    assertEquals(await notesStatus(browser), 200);
+  });
+
+  it("confirms a person's identity again after a restart, into the same session store", async () => {
+    const browser = await signedIn("ada");
+    const signedInCookie = browser.cookie(SESSION_COOKIE)!;
+    await restartApp(appEnv);
+    const rowsBefore = (await sessionRows()).length;
+
+    const start = await browser.fetch(`${appOrigin}/auth/reauthenticate`);
+    await start.body?.cancel();
+    assertEquals(start.status, 302);
+    const authorize = new URL(start.headers.get("location")!);
+    assertEquals(authorize.searchParams.get("max_age"), "300");
+    assertEquals(
+      authorize.searchParams.get("acr_values"),
+      "urn:udibo:acr:mfa",
+    );
+    const returned = await browser.follow(authorize.href);
+    await returned.body?.cancel();
+
+    const reauthenticatedCookie = browser.cookie(SESSION_COOKIE)!;
+    assert(
+      reauthenticatedCookie !== signedInCookie,
+      "the reauthentication's callback started a session of its own",
+    );
+    assertEquals((await sessionRows()).length, rowsBefore + 1);
+    const session = await sessionOf(browser);
+    assertEquals(session.isAuthenticated, true);
+    assertEquals(session.user?.sub, "ada");
+    assertEquals(await notesStatus(browser), 200);
+  });
+
+  it("keeps sessions readable across a secret rotation, and seals new ones under the new secret", async () => {
+    const earlier = await signedIn("ada");
+    const replacement = base64url(crypto.getRandomValues(new Uint8Array(32)));
+    try {
+      await restartApp({
+        ...appEnv,
+        SESSION_SECRET: `${replacement},${sessionSecret}`,
+      });
+      assertEquals(
+        (await sessionOf(earlier)).isAuthenticated,
+        true,
+        "a session sealed under the previous secret still reads while it is listed",
+      );
+      const later = await signedIn("subscriber");
+
+      await restartApp({ ...appEnv, SESSION_SECRET: replacement });
+      assertEquals(
+        (await sessionOf(later)).isAuthenticated,
+        true,
+        "a session created during the rotation was sealed under the new secret",
+      );
+      assertEquals(
+        (await sessionOf(earlier)).isAuthenticated,
+        false,
+        "dropping the previous secret ends what was sealed under it",
+      );
+    } finally {
+      await restartApp(appEnv);
+    }
+  });
+});
+
+Deno.test("refuses app startup without a usable SESSION_SECRET, naming it", async () => {
+  const cases = [
+    ["", "SESSION_SECRET is not set"],
+    ["too-short", "SESSION_SECRET entries must each have at least 32 bytes"],
+    ["x".repeat(31), "SESSION_SECRET entries must each have at least 32 bytes"],
+    [
+      "a-valid-session-secret-of-32-bytes-or-more,",
+      "SESSION_SECRET is a comma-separated list",
+    ],
+    ["x".repeat(32), ""],
+  ];
+  for (const [configured, message] of cases) {
+    const { code, stderr } = await new Deno.Command(Deno.execPath(), {
+      args: [
+        "eval",
+        configured === ""
+          ? 'await import("./main.ts"); Deno.exit(0);'
+          : 'await import("./config.ts")',
+      ],
+      cwd: import.meta.dirname,
+      env: {
+        APP_ENV: "",
+        OTEL_DENO: "false",
+        APP_ORIGIN: "http://127.0.0.1:1",
+        UDIBO_ISSUER: "http://127.0.0.1:1",
+        UDIBO_CLIENT_ID: "boot-test",
+        UDIBO_CLIENT_SECRET: "boot-test-secret",
+        DATABASE_URL: "postgres://unused:unused@127.0.0.1:1/unused",
+        SESSION_SECRET: configured,
+      },
+      stdout: "null",
+      stderr: "piped",
+    }).output();
+    const diagnostic = new TextDecoder().decode(stderr);
+    assertEquals(code, message ? 1 : 0, `SESSION_SECRET=${configured}`);
+    assertStringIncludes(diagnostic, message);
+  }
 });
 
 Deno.test("hides developer diagnostics when APP_ENV is unset", async () => {
@@ -505,6 +781,7 @@ Deno.test("hides developer diagnostics when APP_ENV is unset", async () => {
       UDIBO_ISSUER: "http://127.0.0.1:1",
       UDIBO_CLIENT_ID: "loader-test",
       UDIBO_CLIENT_SECRET: "loader-test-secret",
+      SESSION_SECRET: "loader-test-session-secret-of-32-bytes-or-more",
       DATABASE_URL: "postgres://loader-test@127.0.0.1:1/loader_test",
       OTEL_DENO: "false",
     },

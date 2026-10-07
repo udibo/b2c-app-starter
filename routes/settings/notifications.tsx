@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { pageTitle } from "@/brand.ts";
 import { useApiClient } from "@/components/api-context.ts";
 import { ResourceState } from "@/components/resource-state.tsx";
+import { useAfterCommit } from "@/components/use-after-commit.ts";
 import { useResource } from "@/components/use-resource.ts";
 import {
   Alert,
@@ -19,6 +20,7 @@ export function NotificationForm({ initialEmail }: { initialEmail: string }) {
   const [locked, setLocked] = useState(false);
   const [emailError, setEmailError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const afterCommit = useAfterCommit();
   const busy = useRef(false);
   const [notice, setNotice] = useNotice();
   return (
@@ -40,7 +42,7 @@ export function NotificationForm({ initialEmail }: { initialEmail: string }) {
             });
             if (result.status === 400) {
               setEmailError("Enter a valid email address.");
-              requestAnimationFrame(() => input.current?.focus());
+              afterCommit(() => input.current?.focus());
               return;
             }
             if (result.status === 403) setLocked(true);
@@ -113,18 +115,20 @@ export default function Notifications() {
       />
       {email.status === 403
         ? (
-          <Alert>
-            <p>
+          <>
+            <Alert>
               Confirm your identity with two factors before changing this
               address.
+            </Alert>
+            <p>
+              <Link
+                href="/auth/reauthenticate?return_to=%2Fsettings%2Fnotifications"
+                reloadDocument
+              >
+                Confirm your identity
+              </Link>
             </p>
-            <Link
-              href="/auth/reauthenticate?return_to=%2Fsettings%2Fnotifications"
-              reloadDocument
-            >
-              Confirm your identity
-            </Link>
-          </Alert>
+          </>
         )
         : <ResourceState resource={email} label="Loading notification email" />}
       {email.data && <NotificationForm initialEmail={email.data.email ?? ""} />}

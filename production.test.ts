@@ -126,6 +126,7 @@ Deno.test("production startup hides server errors and serves a tenant-independen
       UDIBO_ISSUER: `http://127.0.0.1:${tenant.addr.port}`,
       UDIBO_CLIENT_ID: "production-test",
       UDIBO_CLIENT_SECRET: "production-test-secret",
+      SESSION_SECRET: "production-test-session-secret-of-32-bytes-or-more",
       DATABASE_URL: "postgres://unused:unused@127.0.0.1:1/unused",
       DENO_SERVE_ADDRESS: "tcp:127.0.0.1:0",
       OTEL_DENO: "false",
