@@ -11,9 +11,10 @@
  * - `GET /notes` scopes rows to the **`sub` claim**. There is no organization
  *   and no role to hide behind: the subject is the whole authorization model,
  *   and forgetting it once shows one person another person's notes.
- * - `POST /notes` refuses until the address is **verified**, which is a
- *   UserInfo claim rather than an access-token claim — so it is a call, not a
- *   field. Unverified means unverified: a missing claim never reads as proven.
+ * - `POST /notes`, `PATCH /notes/:noteId` and `DELETE /notes/:noteId` refuse
+ *   until the address is **verified**, which is a UserInfo claim rather than
+ *   an access-token claim — so it is a call, not a field. Unverified means
+ *   unverified: a missing claim never reads as proven.
  * - `POST /notes/:noteId/publish` reads the entitlement from the
  *   **`permissions` claim on the introspected token** — never from the session
  *   projection the browser holds, which was computed once at sign-in. The
@@ -28,8 +29,9 @@
  *   that misses, a sibling subdomain being the same *site*.
  *
  * A note the caller does not own answers `404` exactly as an unknown id does,
- * on both routes that take an id, so the pair cannot be used to learn which
- * ids exist.
+ * on every route that takes an id, so no route can be used to learn which ids
+ * exist. The edit and the delete narrow their write to the caller's own rows
+ * in the statement itself, rather than checking an owner first.
  *
  * The **notification-email** setting is also app-owned. Both reading and
  * changing it require recent, achieved MFA from the current introspected
@@ -55,7 +57,15 @@ import { type Context, Hono } from "hono";
 
 import type { HonoResourceServerVariables } from "@udibo/oauth2/hono/resource-server";
 
-import { addNote, findNote, notesFor, publishNote } from "@/data/notes.ts";
+import {
+  addNote,
+  deleteNote,
+  findNote,
+  type NoteChanges,
+  notesFor,
+  publishNote,
+  updateNote,
+} from "@/data/notes.ts";
 import {
   notificationEmailFor,
   setNotificationEmail,
@@ -176,40 +186,101 @@ app.put("/notification-email", async (c) => {
   return c.json({ email });
 });
 
-app.post("/notes", async (c) => {
+/**
+ * The fields a note write names, or the sentence that refuses it. A title,
+ * when named, must have something visible in it; a body, when named, is text.
+ */
+function noteFields(
+  raw: unknown,
+  { titleRequired }: { titleRequired: boolean },
+): NoteChanges | string {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return "Send the note as a JSON object.";
+  }
+  const { title, body } = raw as { title?: unknown; body?: unknown };
+  const changes: NoteChanges = {};
+  if (title !== undefined || titleRequired) {
+    if (typeof title !== "string" || !title.trim()) {
+      return "A note needs a title.";
+    }
+    changes.title = title.trim();
+  }
+  if (body !== undefined) {
+    if (typeof body !== "string") return "A note's body is text.";
+    changes.body = body;
+  }
+  if (Object.keys(changes).length === 0) {
+    return "Name a title or a body to change.";
+  }
+  return changes;
+}
+
+async function verifiedOrRefused(c: Context<ApiEnv>): Promise<Response | null> {
   const profile = await fetchProfile(authorization(c));
-  if (!profile.emailVerified) {
-    return c.json({
-      error: "forbidden",
-      detail:
-        "Verify your email address before writing anything. Your tenant sent a verification link when the account was created, and can send another one.",
-      verifyUrl: accountLinks().verifyEmail,
-    }, 403);
+  if (profile.emailVerified) return null;
+  return c.json({
+    error: "forbidden",
+    detail:
+      "Verify your email address before writing anything. Your tenant sent a verification link when the account was created, and can send another one.",
+    verifyUrl: accountLinks().verifyEmail,
+  }, 403);
+}
+
+function noSuchNote(c: Context<ApiEnv>): Response {
+  return c.json({ error: "not_found", detail: "No such note." }, 404);
+}
+
+app.post("/notes", async (c) => {
+  const unverified = await verifiedOrRefused(c);
+  if (unverified) return unverified;
+  const fields = noteFields(await c.req.json().catch(() => null), {
+    titleRequired: true,
+  });
+  if (typeof fields === "string") {
+    return c.json({ error: "invalid_request", detail: fields }, 400);
   }
-  const body = await c.req.json().catch(() => null) as { title?: unknown };
-  const title = typeof body?.title === "string" ? body.title.trim() : "";
-  if (!title) {
-    return c.json({
-      error: "invalid_request",
-      detail: "A note needs a title.",
-    }, 400);
-  }
-  return c.json({ note: await addNote(person(c).id, title) }, 201);
+  return c.json({
+    note: await addNote(person(c).id, {
+      title: fields.title!,
+      body: fields.body ?? "",
+    }),
+  }, 201);
 });
 
 app.get("/notes/:noteId", async (c) => {
   const note = await findNote(c.req.param("noteId"));
   if (!note || note.subject !== person(c).id) {
-    return c.json({ error: "not_found", detail: "No such note." }, 404);
+    return noSuchNote(c);
   }
   return c.json({ note });
+});
+
+app.patch("/notes/:noteId", async (c) => {
+  const unverified = await verifiedOrRefused(c);
+  if (unverified) return unverified;
+  const changes = noteFields(await c.req.json().catch(() => null), {
+    titleRequired: false,
+  });
+  if (typeof changes === "string") {
+    return c.json({ error: "invalid_request", detail: changes }, 400);
+  }
+  const note = await updateNote(person(c).id, c.req.param("noteId"), changes);
+  return note ? c.json({ note }) : noSuchNote(c);
+});
+
+app.delete("/notes/:noteId", async (c) => {
+  const unverified = await verifiedOrRefused(c);
+  if (unverified) return unverified;
+  return await deleteNote(person(c).id, c.req.param("noteId"))
+    ? c.body(null, 204)
+    : noSuchNote(c);
 });
 
 app.post("/notes/:noteId/publish", async (c) => {
   const user = person(c);
   const note = await findNote(c.req.param("noteId"));
   if (!note || note.subject !== user.id) {
-    return c.json({ error: "not_found", detail: "No such note." }, 404);
+    return noSuchNote(c);
   }
 
   if (!user.permissions.includes(PUBLISH_PERMISSION)) {
@@ -219,10 +290,10 @@ app.post("/notes/:noteId/publish", async (c) => {
       decidedBy: "permissions claim",
     }, 403);
   }
-  return c.json({
-    note: await publishNote(note),
-    decidedBy: "permissions claim",
-  });
+  const published = await publishNote(user.id, note.id);
+  return published
+    ? c.json({ note: published, decidedBy: "permissions claim" })
+    : noSuchNote(c);
 });
 
 app.get("/account", async (c) => c.json(await readAccount(authorization(c))));

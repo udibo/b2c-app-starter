@@ -23,6 +23,7 @@ import { pageTitle, REALM } from "./brand.ts";
 import { migrateDatabase } from "./db/migrate.ts";
 
 const CLIENT = { id: "b2c-app", secret: "b2c-app-secret" };
+const HOSTILE_USERNAME = `</script><img src=x onerror=alert(1)>"'&`;
 
 function closeQuietly(connection: Deno.Conn): void {
   try {
@@ -234,7 +235,11 @@ describe("the b2c app", () => {
     const child = new Deno.Command(Deno.execPath(), {
       args: ["run", "-P=serve", "--env-file", "main.ts"],
       cwd: import.meta.dirname,
-      env: { ...env, DENO_SERVE_ADDRESS: "tcp:127.0.0.1:0" },
+      env: {
+        ...env,
+        DENO_SERVE_ADDRESS: "tcp:127.0.0.1:0",
+        OTEL_DENO: "false",
+      },
       stdout: "null",
       stderr: "piped",
     }).spawn();
@@ -289,6 +294,16 @@ describe("the b2c app", () => {
       username: "unverified",
       email: "unverified@example.com",
       emailVerified: false,
+    });
+    await tenant.addUser({
+      id: "hostile",
+      username: HOSTILE_USERNAME,
+      email: "hostile@example.com",
+    });
+    await tenant.addUser({
+      id: "newcomer",
+      username: "newcomer",
+      email: "newcomer@example.com",
     });
 
     const databaseUrl = new URL(Deno.env.get("DATABASE_URL")!);
@@ -355,12 +370,66 @@ describe("the b2c app", () => {
     return { status: response.status, body: text ? JSON.parse(text) : {} };
   }
 
-  const write = (userId: string, title: string) =>
+  const write = (userId: string, title: string, body?: string) =>
     api(userId, "/notes", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ title }),
+      body: JSON.stringify({ title, body }),
     });
+
+  const edit = (userId: string, noteId: string, changes: unknown) =>
+    api(userId, `/notes/${noteId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(changes),
+    });
+
+  const remove = (userId: string, noteId: string) =>
+    api(userId, `/notes/${noteId}`, { method: "DELETE" });
+
+  interface NoteRow {
+    id: string;
+    subject: string;
+    title: string;
+    body: string;
+    published: boolean;
+  }
+
+  async function onAppDatabase<T>(
+    run: (client: Client) => Promise<T>,
+  ): Promise<T> {
+    const client = new Client({ connectionString: appEnv.DATABASE_URL });
+    await client.connect();
+    try {
+      return await run(client);
+    } finally {
+      await client.end();
+    }
+  }
+
+  function noteRows(subject: string): Promise<NoteRow[]> {
+    return onAppDatabase(async (client) =>
+      (await client.query(
+        "SELECT id, subject, title, body, published FROM notes WHERE subject = $1 ORDER BY created_at, id",
+        [subject],
+      )).rows
+    );
+  }
+
+  async function noteRow(noteId: string): Promise<NoteRow | undefined> {
+    return await onAppDatabase(async (client) =>
+      (await client.query(
+        "SELECT id, subject, title, body, published FROM notes WHERE id = $1",
+        [noteId],
+      )).rows[0]
+    );
+  }
+
+  async function writtenId(userId: string, title: string): Promise<string> {
+    const written = await write(userId, title);
+    assertEquals(written.status, 201);
+    return (written.body.note as { id: string }).id;
+  }
 
   it("serves health checks without authentication even with an unrelated Host", async () => {
     const response = await fetch(`${appOrigin}/healthz`, {
@@ -531,6 +600,193 @@ describe("the b2c app", () => {
     );
   });
 
+  it("lists no notes for a person who has written none, however often it is read, and writes no rows", async () => {
+    for (let read = 0; read < 2; read++) {
+      const listed = await api("newcomer", "/notes");
+      assertEquals([listed.status, listed.body.notes], [200, []]);
+    }
+    assertEquals(await noteRows("newcomer"), []);
+  });
+
+  it("creates a note under a random id that carries nothing of the person's", async () => {
+    const first = await write("ada", "With a body", "Line one\nLine two");
+    const second = await write("ada", "Without a body");
+    assertEquals([first.status, second.status], [201, 201]);
+    const firstNote = first.body.note as NoteRow;
+    const secondNote = second.body.note as NoteRow;
+    const uuid =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    for (const note of [firstNote, secondNote]) {
+      assert(
+        uuid.test(note.id),
+        `${note.id} is a random UUID and nothing else, so it names no subject`,
+      );
+    }
+    assert(firstNote.id !== secondNote.id);
+    assertEquals(
+      [firstNote.body, secondNote.body],
+      ["Line one\nLine two", ""],
+    );
+  });
+
+  it("edits a person's own note, changing only the fields the edit names", async () => {
+    const noteId = await writtenId("ada", "Draft title");
+    const retitled = await edit("ada", noteId, { title: "  Final title  " });
+    assertEquals(retitled.status, 200);
+    assertEquals(
+      (retitled.body.note as NoteRow).title,
+      "Final title",
+      "a title is stored trimmed",
+    );
+    const rewritten = await edit("ada", noteId, { body: "The whole idea." });
+    assertEquals(rewritten.status, 200);
+    const read = await api("ada", `/notes/${noteId}`);
+    assertEquals(
+      {
+        title: (read.body.note as NoteRow).title,
+        body: (read.body.note as NoteRow).body,
+      },
+      { title: "Final title", body: "The whole idea." },
+    );
+  });
+
+  it("refuses an edit with a blank title, a body that is not text, or nothing to change, and stores nothing", async () => {
+    const noteId = await writtenId("ada", "Keep me");
+    const before = await noteRow(noteId);
+    for (
+      const changes of [
+        { title: "   " },
+        { title: 7 },
+        { body: ["not", "text"] },
+        {},
+        ["title"],
+      ]
+    ) {
+      const refused = await edit("ada", noteId, changes);
+      assertEquals(
+        [refused.status, refused.body.error],
+        [400, "invalid_request"],
+        JSON.stringify(changes),
+      );
+    }
+    assertEquals(await noteRow(noteId), before);
+    const created = await api("ada", "/notes", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Typed body", body: 7 }),
+    });
+    assertEquals(created.status, 400);
+    const untitled = await api("ada", "/notes", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ body: "No title" }),
+    });
+    assertEquals(
+      [untitled.status, untitled.body.error],
+      [400, "invalid_request"],
+      "a new note needs a title even when it names a body",
+    );
+    assertFalse(
+      (await noteRows("ada")).some((note) =>
+        note.title === "Typed body" || note.body === "No title"
+      ),
+    );
+  });
+
+  it("edits only a note's title and body, never its owner or its published state", async () => {
+    const noteId = await writtenId("ada", "Mine");
+    const publishing = await edit("ada", noteId, { published: true });
+    assertEquals(
+      [publishing.status, publishing.body.error],
+      [400, "invalid_request"],
+      "publishing has its own route and its own entitlement; an edit cannot reach it",
+    );
+    const moved = await edit("ada", noteId, {
+      title: "Still mine",
+      subject: "subscriber",
+      published: true,
+    });
+    assertEquals(moved.status, 200);
+    assertEquals(await noteRow(noteId), {
+      id: noteId,
+      subject: "ada",
+      title: "Still mine",
+      body: "",
+      published: false,
+    });
+  });
+
+  it("answers a publish that loses a race with its note's delete as for a note that does not exist", async () => {
+    const statuses = new Set<number>();
+    for (let round = 0; round < 40; round++) {
+      const noteId = await writtenId("subscriber", `Race ${round}`);
+      const [published, deleted] = await Promise.all([
+        api("subscriber", `/notes/${noteId}/publish`, { method: "POST" }),
+        remove("subscriber", noteId),
+      ]);
+      assertEquals(deleted.status, 204);
+      statuses.add(published.status);
+    }
+    assertEquals(
+      [...statuses].filter((status) => status !== 200 && status !== 404),
+      [],
+      "the publish either lands before the delete or finds no note; it never fails",
+    );
+  });
+
+  it("answers a PATCH or DELETE on another person's note with 404, identical to an unknown id, and changes nothing", async () => {
+    const noteId = await writtenId("ada", "Ada's private note");
+    const before = await noteRow(noteId);
+    const unknownId = crypto.randomUUID();
+
+    const edited = await edit("subscriber", noteId, { title: "Taken over" });
+    const editedUnknown = await edit("subscriber", unknownId, {
+      title: "Taken over",
+    });
+    assertEquals([edited.status, editedUnknown.status], [404, 404]);
+    assertEquals(edited.body, editedUnknown.body);
+
+    const deleted = await remove("subscriber", noteId);
+    const deletedUnknown = await remove("subscriber", unknownId);
+    assertEquals([deleted.status, deletedUnknown.status], [404, 404]);
+    assertEquals(deleted.body, deletedUnknown.body);
+
+    assertEquals(
+      await noteRow(noteId),
+      before,
+      "the other person's note is neither edited nor deleted",
+    );
+  });
+
+  it("deletes a person's own note, and only that one", async () => {
+    const kept = await writtenId("ada", "Kept");
+    const doomed = await writtenId("ada", "Deleted");
+    const deleted = await remove("ada", doomed);
+    assertEquals(deleted.status, 204);
+    assertEquals(await noteRow(doomed), undefined);
+    assertEquals((await api("ada", `/notes/${doomed}`)).status, 404);
+    assertEquals((await remove("ada", doomed)).status, 404);
+    assertEquals((await noteRow(kept))?.title, "Kept");
+  });
+
+  it("refuses an edit or a delete from a person whose email is not verified, and changes nothing", async () => {
+    const noteId = crypto.randomUUID();
+    await onAppDatabase((client) =>
+      client.query(
+        "INSERT INTO notes (id, subject, title) VALUES ($1, 'unverified', 'Written before the address changed')",
+        [noteId],
+      )
+    );
+    const before = await noteRow(noteId);
+    const edited = await edit("unverified", noteId, { title: "Changed" });
+    const deleted = await remove("unverified", noteId);
+    assertEquals(
+      [edited.status, edited.body.error, deleted.status, deleted.body.error],
+      [403, "forbidden", 403, "forbidden"],
+    );
+    assertEquals(await noteRow(noteId), before);
+  });
+
   it("asks for a fresh second factor before a notification-email change", async () => {
     const { status, body } = await api("ada", "/notification-email", {
       method: "PUT",
@@ -634,6 +890,209 @@ describe("the b2c app", () => {
 
     assertEquals((await sessionWithCookie(cookie)).isAuthenticated, false);
     assertEquals((await sessionRows()).length, before - 1);
+  });
+
+  async function page(
+    path: string,
+    cookie?: string,
+  ): Promise<{ response: Response; html: string }> {
+    const response = await fetch(`${appOrigin}${path}`, {
+      headers: cookie ? { cookie: `${SESSION_COOKIE}=${cookie}` } : {},
+      redirect: "manual",
+    });
+    return { response, html: await response.text() };
+  }
+
+  function assertSignedInShell(html: string, name: string): void {
+    assertStringIncludes(html, `${name}, account menu`);
+    assertStringIncludes(html, '<nav aria-label="Primary"');
+    assertStringIncludes(html, 'href="/auth/logout"');
+    assertFalse(html.includes("Your session ended"));
+  }
+
+  function assertSessionEnded(html: string): void {
+    assertStringIncludes(html, "Your session ended</h1>");
+    assertStringIncludes(html, 'href="/auth/login?return_to=');
+    assertEquals(html.match(/<h1[\s>]/g)?.length, 1);
+    assertFalse(html.includes("account menu"));
+    assertFalse(html.includes('href="/auth/logout"'));
+    assertFalse(html.includes('<nav aria-label="Primary"'));
+  }
+
+  it("renders the signed-in shell on the server for a live session, with the person's name", async () => {
+    const browser = await signedIn("ada");
+    const cookie = browser.cookie(SESSION_COOKIE)!;
+    for (const path of ["/notes", "/notes/example", "/settings/security"]) {
+      const { response, html } = await page(path, cookie);
+      assertEquals(response.status, 200, path);
+      assertSignedInShell(html, "ada");
+    }
+  });
+
+  it("sends a document built from a person's session with a private, no-store policy", async () => {
+    const browser = await signedIn("ada");
+    const { response } = await page("/notes", browser.cookie(SESSION_COOKIE));
+    assertEquals(response.headers.get("cache-control"), "private, no-store");
+  });
+
+  it("marks a redirect, a not-found page and a data request private and no-store as well", async () => {
+    const browser = await signedIn("ada");
+    const cookie = browser.cookie(SESSION_COOKIE)!;
+    const policy = "private, no-store";
+
+    const redirect = await page("/", cookie);
+    assertEquals(redirect.response.status, 302);
+    assertEquals(redirect.response.headers.get("cache-control"), policy);
+
+    const guard = await page("/notes");
+    assertEquals(guard.response.status, 302);
+    assertEquals(guard.response.headers.get("cache-control"), policy);
+
+    const missing = await page("/nope", cookie);
+    assertEquals(missing.response.status, 404);
+    assertEquals(missing.response.headers.get("cache-control"), policy);
+
+    const data = await fetch(`${appOrigin}/notes`, {
+      headers: {
+        cookie: `${SESSION_COOKIE}=${cookie}`,
+        "x-juniper-route-id": "/",
+      },
+    });
+    const body = await data.text();
+    assertEquals(data.status, 200);
+    assertEquals(data.headers.get("cache-control"), policy);
+    assertStringIncludes(body, "ada");
+    assertFalse(body.includes(cookie));
+  });
+
+  it("renders a path that looks like a file as a page, with the person's shell", async () => {
+    const browser = await signedIn("ada");
+    const { response, html } = await page(
+      "/notes/x.y",
+      browser.cookie(SESSION_COOKIE),
+    );
+    assertEquals(response.status, 200);
+    assertSignedInShell(html, "ada");
+    assertEquals(response.headers.get("cache-control"), "private, no-store");
+  });
+
+  it("decides what is a page from the decoded path, as routing does", async () => {
+    const browser = await signedIn("ada");
+    const cookie = browser.cookie(SESSION_COOKIE)!;
+    const api = await page("/%61pi/me", cookie);
+    assertEquals(api.response.status, 403, "the request reached the API");
+    assert(api.response.headers.get("cache-control") !== "private, no-store");
+    const file = await fetch(`${appOrigin}/%66avicon.svg`, {
+      headers: { cookie: `${SESSION_COOKIE}=${cookie}` },
+    });
+    await file.body?.cancel();
+    assertEquals(file.status, 200);
+    assert(file.headers.get("cache-control") !== "private, no-store");
+  });
+
+  it("escapes a username that carries markup, in the shell and in the data the page hydrates from", async () => {
+    const browser = await signedIn("hostile");
+    const cookie = browser.cookie(SESSION_COOKIE)!;
+    for (const path of ["/notes", "/settings"]) {
+      const { html } = await page(path, cookie);
+      assertSignedInShell(html, escapedHtml(HOSTILE_USERNAME));
+      assertFalse(html.includes("<img"), "markup from the name is live");
+      assertStringIncludes(
+        html,
+        "\\u003c/script>\\u003cimg src=x onerror=alert(1)>",
+        "the hydration data carries the name with its angle brackets escaped",
+      );
+      assertEquals(
+        html.match(/<\/script>/g)?.length,
+        html.match(/<script/g)?.length,
+        "the name closed a script element early",
+      );
+    }
+  });
+
+  it("leaves static files, health checks and the API out of the page policy", async () => {
+    const browser = await signedIn("ada");
+    const cookie = `${SESSION_COOKIE}=${browser.cookie(SESSION_COOKIE)}`;
+    for (const path of ["/favicon.svg", "/healthz", "/api/me"]) {
+      const response = await fetch(`${appOrigin}${path}`, {
+        headers: { cookie },
+      });
+      await response.body?.cancel();
+      assert(
+        response.headers.get("cache-control") !== "private, no-store",
+        path,
+      );
+    }
+  });
+
+  it("keeps every credential, and the session's copy of the entitlements, out of the HTML it renders for a signed-in person", async () => {
+    const known = new Set(introspected);
+    const browser = await signedIn("ada");
+    const cookie = browser.cookie(SESSION_COOKIE)!;
+    assertEquals(await notesStatus(browser), 200);
+    const sessionTokens = [...introspected].filter((token) =>
+      !known.has(token)
+    );
+    assert(sessionTokens.length > 0, "the session's access token was read");
+
+    for (const path of ["/notes", "/settings"]) {
+      const { html } = await page(path, cookie);
+      assertSignedInShell(html, "ada");
+      assertFalse(html.includes(cookie), "the session cookie value");
+      for (const token of sessionTokens) {
+        assertFalse(html.includes(token), "the session's access token");
+      }
+      for (
+        const field of ["accessToken", "refreshToken", "idToken", "permissions"]
+      ) {
+        assertFalse(html.includes(field), field);
+      }
+    }
+  });
+
+  it("renders the session-ended page, not the signed-in shell, once the session's row is destroyed", async () => {
+    const browser = await signedIn("ada");
+    const cookie = browser.cookie(SESSION_COOKIE)!;
+    assertSignedInShell((await page("/notes", cookie)).html, "ada");
+
+    await signOut(browser);
+
+    const { response, html } = await page("/notes", cookie);
+    assertEquals(response.status, 200);
+    assertSessionEnded(html);
+    assertSessionEnded((await page("/settings", cookie)).html);
+  });
+
+  it("renders the session-ended page for a cookie that names no session", async () => {
+    const { response, html } = await page("/notes", "not-a-session");
+    assertEquals(response.status, 200);
+    assertSessionEnded(html);
+  });
+
+  it("reads a session past its maximum age as signed out", async () => {
+    const browser = await signedIn("ada");
+    const cookie = browser.cookie(SESSION_COOKIE)!;
+    assertSignedInShell((await page("/notes", cookie)).html, "ada");
+
+    await onAppDatabase((client) =>
+      client.query(
+        "UPDATE sessions SET expires_at = now() - interval '1 minute' WHERE id = encode(sha256(convert_to($1, 'UTF8')), 'hex')",
+        [cookie],
+      )
+    );
+
+    assertSessionEnded((await page("/notes", cookie)).html);
+  });
+
+  it("renders the landing page signed out for a visitor with no cookie, and sends a live session to notes", async () => {
+    const { html } = await page("/");
+    assertStringIncludes(html, "A place for your next idea</h1>");
+    assertFalse(html.includes("account menu"));
+
+    const browser = await signedIn("ada");
+    const { response } = await page("/", browser.cookie(SESSION_COOKIE));
+    assertEquals(response.status, 302);
+    assertEquals(response.headers.get("location"), "/notes");
   });
 
   it("answers the same cookie from a second app process on the same database", async () => {
@@ -772,7 +1231,7 @@ Deno.test("hides developer diagnostics when APP_ENV is unset", async () => {
   const { code, stdout, stderr } = await new Deno.Command(Deno.execPath(), {
     args: [
       "eval",
-      'Deno.env.delete("APP_ENV"); const { loader } = await import("./routes/main.ts"); console.log(JSON.stringify(loader({ request: new Request("http://127.0.0.1/") })));',
+      'Deno.env.delete("APP_ENV"); const { loader } = await import("./routes/main.ts"); const { RouterContextProvider } = await import("react-router"); console.log(JSON.stringify(loader({ request: new Request("http://127.0.0.1/"), context: new RouterContextProvider() })));',
     ],
     cwd: import.meta.dirname,
     env: {
@@ -790,7 +1249,12 @@ Deno.test("hides developer diagnostics when APP_ENV is unset", async () => {
   }).output();
   assertEquals(code, 0, new TextDecoder().decode(stderr));
   assertEquals(JSON.parse(new TextDecoder().decode(stdout)), {
-    hasSession: false,
+    session: {
+      isAuthenticated: false,
+      user: null,
+      sessionExpiresIn: null,
+      logoutUrl: null,
+    },
     isDevelopment: false,
   });
 });

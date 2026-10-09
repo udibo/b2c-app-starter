@@ -15,6 +15,13 @@
       "when": 1790769266853,
       "tag": "0001_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1791337327836,
+      "tag": "0002_note_body",
+      "breakpoints": true
     }
   ]
 }

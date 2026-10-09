@@ -10,11 +10,14 @@ import { getEnv } from "@udibo/juniper/utils/env";
 import { createFakeTenant } from "@udibo/oauth2/testing";
 
 import { migrateDatabase } from "./db/migrate.ts";
+import { type DemoPerson, seedDatabase } from "./db/seed.ts";
 
-const PERSONAS = {
-  ada: "Verified email. Creates and publishes her own notes.",
-  ben: "Unverified email. Reads his own notes; cannot create or publish.",
+const PERSONAS: Record<DemoPerson, string> = {
+  ada: "Verified email. Writes, edits, deletes and publishes her own notes.",
+  ben: "Unverified email. Reads his own notes; cannot change or publish them.",
 };
+
+const CONNECT_TIMEOUT_MS = 10_000;
 
 function quoteIdentifier(name: string): string {
   return `"${name.replaceAll('"', '""')}"`;
@@ -30,7 +33,11 @@ async function prepareDatabase(configured: URL, reset: boolean): Promise<URL> {
   }
   const maintenance = new URL(configured);
   maintenance.pathname = "/postgres";
-  const admin = new Client({ connectionString: maintenance.href });
+  const admin = new Client({
+    connectionString: maintenance.href,
+    connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
+  });
+  let created = false;
   try {
     await admin.connect();
   } catch (error) {
@@ -49,7 +56,8 @@ async function prepareDatabase(configured: URL, reset: boolean): Promise<URL> {
       "SELECT 1 FROM pg_database WHERE datname = $1",
       [name],
     );
-    if (existing.rowCount === 0) {
+    created = existing.rowCount === 0;
+    if (created) {
       await admin.query(`CREATE DATABASE ${quoteIdentifier(name)}`);
     }
   } finally {
@@ -58,6 +66,7 @@ async function prepareDatabase(configured: URL, reset: boolean): Promise<URL> {
   const url = new URL(configured);
   url.pathname = `/${encodeURIComponent(name)}`;
   await migrateDatabase(url.href);
+  if (created) await seedDatabase(url.href);
   return url;
 }
 
@@ -137,7 +146,7 @@ async function main(): Promise<void> {
     ),
     "",
     "Restart with another name to switch person: deno task demo ben",
-    "As ada, create and publish a note. As ben, writing and publishing are refused.",
+    "As ada, write, edit, publish and delete notes. As ben, every change is refused.",
     "Account preferences and devices work locally. Hosted account pages and email are not provided.",
     "The demo cannot complete MFA. Notification email stays protected, even after Confirm your identity.",
     "Use --reset to recreate only the demo database. Identity changes reset on restart.",

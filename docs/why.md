@@ -48,13 +48,15 @@ that one stays a quickstart. It is yours to keep, rewrite or delete.
   chooses to return. A value your tenant has no registration for is dropped
   rather than followed, and the header offers your registered application
   instead.
-- **Gates writing on a verified address.** `POST /api/notes` refuses unless the
-  tenant says the address is proven, and points at the hosted page that resends
-  the link. A missing claim counts as unverified.
+- **Gates writing on a verified address.** Creating, editing and deleting a note
+  each refuse unless the tenant says the address is proven, and point at the
+  hosted page that resends the link. A missing claim counts as unverified.
 - **Keys its own rows to the `sub` claim.** In a consumer product the subject is
   the whole authorization model: `GET /api/notes` answers with the caller's own
   notes, and a note belonging to somebody else answers `404` exactly as an
-  unknown id does.
+  unknown id does — on the read, the edit, the delete and the publish alike. The
+  edit and the delete put the subject in the statement that writes, so a note
+  that is not the caller's is never touched.
 - **Unlocks a permission-gated capability from the `permissions` claim**
   ([`/docs/identity/permissions`](https://www.udibo.com/docs/identity/permissions)).
   Publishing reads the claim off the **introspected token**, never off the
@@ -139,7 +141,8 @@ authorize from.
 The **session projection** is what `/auth/session` hands the browser: a small
 copy of the person, built once when the callback exchanged the code, and cached
 with the session. Nothing refreshes it. Render from it — decide whether to grey
-a button out — and never authorize from it.
+a button out, or show a name on a page the server renders — and never authorize
+from it.
 
 The **`permissions` claim on the introspected token** is what
 `resourceServer.protect()` puts on the request, and with the opaque access
@@ -274,11 +277,25 @@ presence directs navigation to Notes; it is not an authorization decision. Notes
 and settings are guarded for navigation, and every API request independently
 checks the current credential. The shell loads profile data through `/api/me`.
 
+A signed-in page also renders on the server. The root middleware
+(`oauth2/session-page.ts`) calls `bff.readSession(c)`, which answers what
+`GET /auth/session` answers the browser: whether the session is live, and who it
+is for. A session past its lifetime, or one whose row is gone, reads as signed
+out. The root loader returns that state, and `routes/main.tsx` passes it to the
+provider as `initialState`, so the first response carries the shell and the
+person's name, and a cookie whose session ended gets "Your session ended" with a
+Sign in link rather than a blank shell. The state is display-only: the person's
+id and username, whether a session is live, and when its access token lapses. It
+carries no token, no cookie value and no copy of the entitlements, and nothing
+authorizes from it — `/api` still introspects the token on every request. Pages
+built from it are sent `Cache-Control: private, no-store`.
+
 Pages distinguish loading, failure and empty data. Mutations keep the draft on
 failure, prevent duplicate submissions, and announce their results. A refused
-value shows its error in its field and moves focus there. Destructive device and
-sign-in-method actions require confirmation; after a row is removed, focus moves
-to the row that took its place, or to the list heading. Opening a note moves
-focus to its title. Account refusals map stable reason codes to product copy.
-Internal diagnostics and permission explanations stay out of the product
-interface, and an unknown address answers 404 with a page that links home.
+value shows its error in its field and moves focus there. Deleting a note, and
+the destructive device and sign-in-method actions, require confirmation; after a
+row is removed, focus moves to the row that took its place, or to the list
+heading. Opening a note moves focus to its title. Account refusals map stable
+reason codes to product copy. Internal diagnostics and permission explanations
+stay out of the product interface, and an unknown address answers 404 with a
+page that links home.
