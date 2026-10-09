@@ -1,5 +1,5 @@
-import { useRef, useState } from "react";
-import { Link as RouterLink } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { Link as RouterLink, useLocation, useNavigate } from "react-router";
 import { pageTitle } from "@/brand.ts";
 import { useAccount } from "@/components/account-context.tsx";
 import { useApiClient } from "@/components/api-context.ts";
@@ -33,6 +33,16 @@ export default function Notes() {
   const input = useRef<HTMLInputElement>(null);
   const afterCommit = useAfterCommit();
   const [notice, setNotice] = useNotice();
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+  const outcome = useRef<HTMLDivElement>(null);
+  const [deleted] = useState(() => new URLSearchParams(search).has("deleted"));
+  useEffect(() => {
+    if (!deleted) return;
+    setNotice("Note deleted.");
+    navigate(pathname, { replace: true });
+    afterCommit(() => outcome.current?.focus());
+  }, [deleted, setNotice, navigate, pathname, afterCommit]);
   return (
     <>
       <title>{pageTitle("Notes")}</title>
@@ -105,17 +115,19 @@ export default function Notes() {
           </Button>
         </form>
         {notice && (
-          <Alert>
-            <p>
-              {notice}
-              {sessionEnded && (
-                <>
-                  {" "}
-                  <SignInLink className="font-medium underline underline-offset-2" />
-                </>
-              )}
-            </p>
-          </Alert>
+          <div ref={outcome} tabIndex={-1}>
+            <Alert>
+              <p>
+                {notice}
+                {sessionEnded && (
+                  <>
+                    {" "}
+                    <SignInLink className="font-medium underline underline-offset-2" />
+                  </>
+                )}
+              </p>
+            </Alert>
+          </div>
         )}
       </section>
       <ResourceState resource={notes} label="Loading notes" />

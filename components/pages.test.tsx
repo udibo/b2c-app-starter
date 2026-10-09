@@ -18,6 +18,7 @@ import {
 } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
+import { SIGNED_OUT } from "@udibo/oauth2/client";
 import { OAuth2Provider } from "@udibo/oauth2/react";
 import { browserClient } from "@/oauth2/browser-client.ts";
 import { AppShell } from "./app-shell.tsx";
@@ -88,6 +89,10 @@ function mount(
   }
   mounted.push(result);
   return result;
+}
+function announced(): string | undefined {
+  return document.querySelector('[role="status"][aria-live="polite"]')
+    ?.textContent?.trim();
 }
 const emptyCases = [
   {
@@ -465,6 +470,205 @@ describe("consumer writes", () => {
         .disabled,
       true,
     );
+  });
+  it("saves a note's title and body, keeping the draft through a refused save", async () => {
+    const saves: unknown[] = [];
+    let stored = { id: "one", title: "First idea", body: "", published: false };
+    let refuse = true;
+    mount(<NoteDetailView noteId="one" />, (_path, init) => {
+      if (init?.method === "PATCH") {
+        saves.push(JSON.parse(String(init.body)));
+        if (refuse) {
+          return Promise.resolve({ status: 502, body: { detail: "secret" } });
+        }
+        stored = { ...stored, ...saves.at(-1) as object };
+        return Promise.resolve({ status: 200, body: { note: stored } });
+      }
+      return Promise.resolve({ status: 200, body: { note: stored } });
+    });
+    const title = await screen.findByRole("textbox", {
+      name: "Title",
+    }) as HTMLInputElement;
+    const body = screen.getByRole("textbox", {
+      name: "Note",
+    }) as HTMLTextAreaElement;
+    fireEvent.change(title, { target: { value: "Better idea" } });
+    fireEvent.change(body, { target: { value: "All of it, written down." } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await screen.findAllByText(
+      "Could not save your changes. Please try again.",
+    );
+    assertEquals(
+      announced(),
+      "Could not save your changes. Please try again.",
+    );
+    assertFalse(document.body.textContent?.includes("secret"));
+    assertEquals([title.value, body.value], [
+      "Better idea",
+      "All of it, written down.",
+    ]);
+    refuse = false;
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await screen.findAllByText("Changes saved.");
+    await screen.findByRole("heading", { level: 1, name: "Better idea" });
+    assertEquals(saves, [
+      { title: "Better idea", body: "All of it, written down." },
+      { title: "Better idea", body: "All of it, written down." },
+    ]);
+    await waitFor(() =>
+      assertEquals(document.activeElement?.textContent, "Changes saved.")
+    );
+    refuse = true;
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      assertEquals(
+        announced(),
+        "Could not save your changes. Please try again.",
+        "a failed save is read out, like every other outcome",
+      )
+    );
+    assertFalse(
+      document.body.textContent?.includes("Changes saved."),
+      "an earlier save's success does not stand beside a later failure",
+    );
+  });
+  it("shows a refused edit title in its field and moves focus there", async () => {
+    mount(<NoteDetailView noteId="one" />, (_path, init) =>
+      Promise.resolve(
+        init?.method === "PATCH"
+          ? { status: 400, body: { error: "invalid_request" } }
+          : {
+            status: 200,
+            body: {
+              note: { id: "one", title: "First", body: "", published: false },
+            },
+          },
+      ));
+    const title = await screen.findByRole("textbox", {
+      name: "Title",
+    }) as HTMLInputElement;
+    fireEvent.change(title, { target: { value: "  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await screen.findAllByText("Give your note a title.");
+    assertEquals(title.getAttribute("aria-invalid"), "true");
+    await waitFor(() =>
+      assert(document.activeElement === title, "focus is on the title field")
+    );
+  });
+  it("keeps an unsaved edit when the note is published", async () => {
+    const reloaded = Promise.withResolvers<ApiAnswer>();
+    let published = false;
+    mount(<NoteDetailView noteId="one" />, (_path, init) => {
+      if (init?.method === "POST") {
+        published = true;
+        return Promise.resolve({ status: 200, body: {} });
+      }
+      const answer = {
+        status: 200,
+        body: {
+          note: { id: "one", title: "First", body: "Saved", published },
+        },
+      };
+      return published ? reloaded.promise : Promise.resolve(answer);
+    });
+    const body = await screen.findByRole("textbox", {
+      name: "Note",
+    }) as HTMLTextAreaElement;
+    fireEvent.change(body, { target: { value: "Not saved yet" } });
+    fireEvent.click(screen.getByRole("button", { name: "Publish note" }));
+    await screen.findByLabelText("Loading note");
+    await act(() =>
+      reloaded.resolve({
+        status: 200,
+        body: {
+          note: { id: "one", title: "First", body: "Saved", published: true },
+        },
+      })
+    );
+    await screen.findAllByText("Note published.");
+    assertFalse(screen.queryByRole("button", { name: "Publish note" }));
+    assertEquals(
+      (screen.getByRole("textbox", { name: "Note" }) as HTMLTextAreaElement)
+        .value,
+      "Not saved yet",
+    );
+  });
+  it("confirms before deleting a note, then shows the list with the outcome", async () => {
+    const deletes: string[] = [];
+    const result = mount(
+      <Routes>
+        <Route path="/notes" element={<Notes />} />
+        <Route
+          path="/notes/:noteId"
+          element={<NoteDetailView noteId="one" />}
+        />
+      </Routes>,
+      (path, init) => {
+        if (init?.method === "DELETE") {
+          deletes.push(path);
+          return Promise.resolve({ status: 204, body: null });
+        }
+        return Promise.resolve(
+          path === "/api/notes" ? { status: 200, body: { notes: [] } } : {
+            status: 200,
+            body: {
+              note: {
+                id: "one",
+                title: "First idea",
+                body: "",
+                published: false,
+              },
+            },
+          },
+        );
+      },
+      profile,
+      "/notes/one",
+    );
+    const trigger = await screen.findByRole("button", { name: "Delete note" });
+    for (const dialog of result.container.querySelectorAll("dialog")) {
+      dialog.showModal = () => dialog.setAttribute("open", "");
+      dialog.close = () => dialog.removeAttribute("open");
+    }
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Delete First idea?",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    assertEquals(deletes, []);
+    fireEvent.click(trigger);
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Delete note",
+      }),
+    );
+    await screen.findByRole("heading", { level: 1, name: "Notes" });
+    await screen.findAllByText("Note deleted.");
+    assertEquals(deletes, ["/api/notes/one"]);
+    await waitFor(() =>
+      assertEquals(document.activeElement?.textContent, "Note deleted.")
+    );
+  });
+  it("keeps editing and deleting unavailable until the email is verified", async () => {
+    mount(
+      <NoteDetailView noteId="one" />,
+      () =>
+        Promise.resolve({
+          status: 200,
+          body: {
+            note: { id: "one", title: "First", body: "", published: false },
+          },
+        }),
+      { ...profile, emailVerified: false },
+    );
+    for (const name of ["Save changes", "Delete note"]) {
+      assertEquals(
+        (await screen.findByRole("button", { name }) as HTMLButtonElement)
+          .disabled,
+        true,
+        name,
+      );
+    }
   });
   it("publishes once, removes the action, and moves focus to its result", async () => {
     const pending = Promise.withResolvers<ApiAnswer>();
@@ -910,7 +1114,7 @@ describe("the error page", () => {
       () => {
         const props = {
           error: new Error("upstream detail"),
-          loaderData: { hasSession: false, isDevelopment },
+          loaderData: { session: SIGNED_OUT, isDevelopment },
           actionData: undefined,
           params: {},
           resetErrorBoundary: () => {},

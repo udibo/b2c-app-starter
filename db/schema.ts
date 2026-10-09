@@ -10,14 +10,16 @@
 import { boolean, index, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 
 /**
- * One note, owned by exactly one person. The id is text rather than a UUID
- * column so an id from a URL is always a valid lookup: a malformed UUID would
- * make Postgres raise, and an unknown note must answer 404, not 500.
+ * One note, owned by exactly one person. The app writes a random UUID as the
+ * id, but the column is text rather than a UUID column so an id from a URL is
+ * always a valid lookup: a malformed UUID would make Postgres raise, and an
+ * unknown note must answer 404, not 500.
  */
 export const notes = pgTable("notes", {
   id: text().primaryKey(),
   subject: text().notNull(),
   title: text().notNull(),
+  body: text().notNull().default(""),
   published: boolean().notNull().default(false),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index().on(table.subject, table.createdAt)]);

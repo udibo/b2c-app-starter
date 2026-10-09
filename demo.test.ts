@@ -1,8 +1,23 @@
 /** Exercises the runnable demo as a fork, including sign-in and database isolation. */
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertFalse,
+  assertMatch,
+  assertStringIncludes,
+} from "@std/assert";
 import { deadline } from "@std/async";
 import { afterAll, beforeAll, describe, it } from "@std/testing/bdd";
 import { Client } from "pg";
+
+import { migrateDatabase } from "./db/migrate.ts";
+import { DEMO_NOTES, DEMO_PEOPLE, seedDatabase } from "./db/seed.ts";
+
+function seededTitles(subject: string): string[] {
+  return DEMO_NOTES.filter((note) => note.subject === subject).map((note) =>
+    note.title
+  );
+}
 
 class Browser {
   #cookies = new Map<string, string>();
@@ -152,6 +167,7 @@ describe("the B2C demo", () => {
 
   it("demonstrates personal authorization, persistence and isolated reset", async () => {
     let createdId = "";
+    let deletedId = "";
     await withDemo(configured.href, ["ada"], async (origin, output) => {
       assertStringIncludes(output, "ada");
       assertStringIncludes(output, "ben");
@@ -162,11 +178,29 @@ describe("the B2C demo", () => {
       assertEquals(me.body.subject, "ada");
       assertEquals(me.body.emailVerified, true);
       assertEquals(me.body.permissions, ["notes:publish"]);
+      const seeded = await browser.api(origin, "/notes");
+      assertEquals(
+        seeded.body.notes.map((note: { title: string }) => note.title),
+        seededTitles("ada"),
+        "the demo database starts with the seed's example notes",
+      );
       const created = await browser.api(origin, "/notes", "POST", {
         title: "Demo review note",
       });
       assertEquals(created.status, 201);
       createdId = created.body.note.id;
+      const edited = await browser.api(origin, `/notes/${createdId}`, "PATCH", {
+        body: "Reviewed in the demo.",
+      });
+      assertEquals(edited.status, 200);
+      assertEquals(edited.body.note.body, "Reviewed in the demo.");
+      deletedId = seeded.body.notes[1].id;
+      const deleted = await browser.fetch(`${origin}/api/notes/${deletedId}`, {
+        method: "DELETE",
+        headers: { "x-csrf": "1", origin },
+      });
+      await deleted.body?.cancel();
+      assertEquals(deleted.status, 204);
       const published = await browser.api(
         origin,
         `/notes/${createdId}/publish`,
@@ -200,11 +234,25 @@ describe("the B2C demo", () => {
       );
       const notes = await browser.api(origin, "/notes");
       assertEquals(notes.status, 200);
-      assert(notes.body.notes.length > 0);
+      assertEquals(
+        notes.body.notes.map((note: { title: string }) => note.title),
+        seededTitles("ben"),
+      );
       assert(
         notes.body.notes.every((note: { subject: string }) =>
           note.subject === "ben"
         ),
+      );
+      const own = notes.body.notes[0].id;
+      assertEquals(
+        (await browser.api(origin, `/notes/${own}`, "PATCH", {
+          title: "Refused",
+        })).status,
+        403,
+      );
+      assertEquals(
+        (await browser.api(origin, `/notes/${own}`, "DELETE")).status,
+        403,
       );
       assertEquals(
         (await browser.api(
@@ -225,6 +273,12 @@ describe("the B2C demo", () => {
       const note = await browser.api(origin, `/notes/${createdId}`);
       assertEquals(note.status, 200);
       assertEquals(note.body.note.published, true);
+      assertEquals(note.body.note.body, "Reviewed in the demo.");
+      assertEquals(
+        (await browser.api(origin, `/notes/${deletedId}`)).status,
+        404,
+        "a restart does not bring back an example note the person deleted",
+      );
       assertEquals(
         (await browser.api(origin, "/account")).body.userMetadata,
         {},
@@ -238,7 +292,11 @@ describe("the B2C demo", () => {
         404,
       );
       const notes = await browser.api(origin, "/notes");
-      assert(notes.body.notes.length > 0);
+      assertEquals(
+        notes.body.notes.map((note: { title: string }) => note.title),
+        seededTitles("ada"),
+        "a reset database is seeded again, deleted examples included",
+      );
       assert(
         notes.body.notes.every((note: { published: boolean }) =>
           !note.published
@@ -264,35 +322,109 @@ describe("the B2C demo", () => {
   });
 });
 
-Deno.test("rejects unsafe demo database names and unknown personas before connecting", async () => {
-  for (const name of ["", "a".repeat(59), "界".repeat(20)]) {
-    const result = await new Deno.Command(Deno.execPath(), {
-      args: ["run", "-P=demo", "demo.ts", "--reset"],
-      cwd: import.meta.dirname,
-      env: {
-        DATABASE_URL: `postgres://nobody@127.0.0.1:9/${
-          encodeURIComponent(name)
-        }`,
-      },
-      stdout: "null",
-      stderr: "piped",
-    }).output();
-    assertEquals(result.code, 1);
-    assertStringIncludes(
-      new TextDecoder().decode(result.stderr),
-      "1 to 58 UTF-8 bytes",
+Deno.test("seeds the example notes once, for the people the demo registers", async () => {
+  const name = `b2c_seed_${crypto.randomUUID().slice(0, 8)}`;
+  const maintenance = new URL(Deno.env.get("DATABASE_URL")!);
+  maintenance.pathname = "/postgres";
+  const admin = new Client({ connectionString: maintenance.href });
+  await admin.connect();
+  try {
+    await admin.query(`CREATE DATABASE "${name}"`);
+    const seeded = new URL(maintenance);
+    seeded.pathname = `/${name}`;
+    await migrateDatabase(seeded.href);
+    await seedDatabase(seeded.href);
+    await seedDatabase(seeded.href);
+    const db = new Client({ connectionString: seeded.href });
+    await db.connect();
+    try {
+      assertEquals(
+        (await db.query(
+          "SELECT id, subject, title, body FROM notes ORDER BY subject, created_at",
+        )).rows,
+        [...DEMO_NOTES],
+      );
+    } finally {
+      await db.end();
+    }
+    assertEquals(
+      [...new Set(DEMO_NOTES.map((note) => note.subject))],
+      [...DEMO_PEOPLE],
+      "every person the demo registers has example notes, and nobody else",
     );
+  } finally {
+    await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    await admin.end();
   }
-  const result = await new Deno.Command(Deno.execPath(), {
-    args: ["run", "-P=demo", "demo.ts", "unknown", "--reset"],
+});
+
+const REFUSAL_DEADLINE_MS = 30_000;
+
+async function runDemoToExit(
+  args: string[],
+  databaseUrl: string,
+): Promise<{ code: number; stderr: string }> {
+  const signal = AbortSignal.timeout(REFUSAL_DEADLINE_MS);
+  const { code, stderr } = await new Deno.Command(Deno.execPath(), {
+    args: ["run", "-P=demo", "demo.ts", ...args],
     cwd: import.meta.dirname,
-    env: { DATABASE_URL: "postgres://nobody@127.0.0.1:9/demo" },
+    env: { DATABASE_URL: databaseUrl, OTEL_DENO: "false" },
+    stdin: "null",
     stdout: "null",
     stderr: "piped",
+    signal,
   }).output();
-  assertEquals(result.code, 1);
-  assertStringIncludes(
-    new TextDecoder().decode(result.stderr),
-    "Usage: deno task demo",
+  assertFalse(
+    signal.aborted,
+    `demo.ts ${args.join(" ")} did not exit within ${REFUSAL_DEADLINE_MS} ms`,
   );
+  return { code, stderr: new TextDecoder().decode(stderr) };
+}
+
+Deno.test("rejects unsafe demo database names and unknown personas before connecting", async () => {
+  for (const name of ["", "a".repeat(59), "界".repeat(20)]) {
+    const result = await runDemoToExit(
+      ["--reset"],
+      `postgres://nobody@127.0.0.1:9/${encodeURIComponent(name)}`,
+    );
+    assertEquals(result.code, 1);
+    assertStringIncludes(result.stderr, "1 to 58 UTF-8 bytes");
+  }
+  const result = await runDemoToExit(
+    ["unknown", "--reset"],
+    "postgres://nobody@127.0.0.1:9/demo",
+  );
+  assertEquals(result.code, 1);
+  assertStringIncludes(result.stderr, "Usage: deno task demo");
+});
+
+Deno.test("exits nonzero without hanging when Postgres accepts the connection and never answers", async () => {
+  const listener = Deno.listen({ hostname: "127.0.0.1", port: 0 });
+  const held: Deno.Conn[] = [];
+  const accepting = (async () => {
+    try {
+      for await (const connection of listener) held.push(connection);
+    } catch (error) {
+      if (!(error instanceof Deno.errors.BadResource)) throw error;
+    }
+  })();
+  try {
+    const result = await runDemoToExit(
+      ["--reset"],
+      `postgres://nobody@127.0.0.1:${listener.addr.port}/demo`,
+    );
+    assertEquals(result.code, 1);
+    assertStringIncludes(result.stderr, "Cannot reach Postgres at");
+  } finally {
+    listener.close();
+    await accepting;
+    for (const connection of held) connection.close();
+  }
+});
+
+Deno.test("the demo task runs without telemetry export, whose flush at exit can hold the process open", async () => {
+  const { tasks } = JSON.parse(
+    await Deno.readTextFile(new URL("./deno.json", import.meta.url)),
+  );
+  assertMatch(tasks.demo.command, /^OTEL_DENO=false /);
 });
