@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { FRESH_MFA_SECONDS, hasFreshMfa, MFA_ACR } from "./oauth2.ts";
+import { FRESH_MFA_SECONDS, hasFreshMfa, MFA_ACR, PHISHING_RESISTANT_ACR } from "./oauth2.ts";
 
 const NOW = 1_800_000_000_000;
 const now = NOW / 1000;
@@ -15,6 +15,13 @@ describe("hasFreshMfa", () => {
     expect(hasFreshMfa(person({ authTime: now, acr: MFA_ACR }), NOW)).toBe(true);
     expect(hasFreshMfa(person({ authTime: now - FRESH_MFA_SECONDS, acr: MFA_ACR }), NOW)).toBe(
       true,
+    );
+  });
+
+  it("accepts a fresh two-step sign-in that used a passkey", () => {
+    expect(hasFreshMfa(person({ authTime: now, acr: PHISHING_RESISTANT_ACR }), NOW)).toBe(true);
+    expect(hasFreshMfa(person({ authTime: now - 301, acr: PHISHING_RESISTANT_ACR }), NOW)).toBe(
+      false,
     );
   });
 
