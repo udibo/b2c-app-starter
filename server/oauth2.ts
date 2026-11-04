@@ -29,6 +29,9 @@ import { DatabaseSessionStore } from "./session-store.ts";
 /** The authentication context a fresh second factor is reported with. */
 export const MFA_ACR = "urn:udibo:acr:mfa";
 
+/** Two-step sign-in with a passkey among the factors; it meets every check {@linkcode MFA_ACR} meets. */
+export const PHISHING_RESISTANT_ACR = "urn:udibo:acr:phr";
+
 /** How recent, in seconds, a second factor must be for a sensitive change. */
 export const FRESH_MFA_SECONDS = 300;
 
@@ -80,7 +83,8 @@ function string(claim: unknown): string | undefined {
  */
 export function hasFreshMfa(user: TenantUser, now: number = Date.now()): boolean {
   const verifiedAt = user.authTime;
-  if (user.acr !== MFA_ACR || verifiedAt === undefined || !Number.isSafeInteger(verifiedAt)) {
+  const twoStep = user.acr === MFA_ACR || user.acr === PHISHING_RESISTANT_ACR;
+  if (!twoStep || verifiedAt === undefined || !Number.isSafeInteger(verifiedAt)) {
     return false;
   }
   const age = Math.floor(now / 1000) - verifiedAt;

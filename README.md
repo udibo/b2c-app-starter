@@ -58,8 +58,11 @@ In your tenant's dashboard (`/identity/{tenantId}`):
    confidential, grants `authorization_code` and `refresh_token`, opaque access
    tokens, redirect URI `{APP_ORIGIN}/auth/callback` and post-logout redirect URI
    `{APP_ORIGIN}/` (locally, `http://localhost:8008/auth/callback` and
-   `http://localhost:8008/` with environment `development`). Create a client
-   secret and keep both values.
+   `http://localhost:8008/` with environment `development`). Under
+   **Organization at sign-in**, choose **Use the session's organization**, so
+   nobody is asked which organization to use this app with. Notes belong to a
+   person and this app reads no organization, so the question would change
+   nothing for them. Create a client secret and keep both values.
 2. **Access control → Permissions**: register `notes:publish`.
 3. **Access control → Roles**: create a role carrying `notes:publish`, and
    assign it to whoever may publish.
