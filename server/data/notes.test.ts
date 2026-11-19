@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, describe, expect, inject, it } from "vitest";
 
+import { createTestSchema } from "../../test/database.ts";
 import { connect } from "../db/client.ts";
 import { noteStore } from "./notes.ts";
 
@@ -33,6 +34,25 @@ describe("noteStore", () => {
       published: false,
     });
     expect(added.id).not.toContain(subject);
+  });
+
+  it("reports when the database skips an insert and returns no note", async () => {
+    const schema = await createTestSchema(inject("templateDatabaseUrl"));
+    const isolated = connect(schema.url);
+    try {
+      await isolated.$client.query(
+        "CREATE FUNCTION skip_note() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'",
+      );
+      await isolated.$client.query(
+        "CREATE TRIGGER skip_note BEFORE INSERT ON notes FOR EACH ROW EXECUTE FUNCTION skip_note()",
+      );
+      await expect(
+        noteStore(isolated).add(randomUUID(), { title: "A note", body: "" }),
+      ).rejects.toThrow("The note insert returned no row.");
+    } finally {
+      await isolated.$client.end();
+      await schema.drop();
+    }
   });
 
   it("finds a note only for its owner, and nothing for an unknown or malformed id", async () => {

@@ -37,6 +37,7 @@ describe("note revalidation", () => {
     expect(shouldRevalidate(args({ error: "x" }, true))).toBe(false);
     expect(shouldRevalidate(args({ fieldError: "x", draft: {} }, true))).toBe(false);
     expect(shouldRevalidate(args({ ok: "Changes saved." }, true))).toBe(true);
+    expect(shouldRevalidate(args(null, true))).toBe(true);
     expect(shouldRevalidate(args(undefined, false))).toBe(false);
   });
 });
@@ -59,6 +60,22 @@ describe("note action", () => {
       body: { title: "Groceries", body: "Milk" },
     });
   });
+
+  it("saves an omitted note body as empty text", async () => {
+    const { context, calls } = routeContext(() => ({ status: 200, body: { note: NOTE } }));
+    await action(routeArgs(post({ title: "Empty note" }), context, { noteId: "n1" }));
+    expect(calls[0]?.body).toEqual({ title: "Empty note", body: "" });
+  });
+
+  it.each(["save", "publish", "delete"])(
+    "sends an unexpected %s refusal to the route boundary",
+    async (intent) => {
+      const { context } = routeContext(() => ({ status: 503 }));
+      await expect(
+        action(routeArgs(post({ intent, title: "Draft" }), context, { noteId: "n1" })),
+      ).rejects.toMatchObject({ init: { status: 503 } });
+    },
+  );
 
   it("hands a refused save its draft back, worded by why", async () => {
     const draft = { title: "Groceries", body: "Milk" };
@@ -122,6 +139,19 @@ describe("note action", () => {
 });
 
 describe("Note page", () => {
+  it("shows a save confirmation and confirms which note to delete", () => {
+    renderPage(
+      NotePage,
+      { loaderData: { missing: false, note: NOTE }, actionData: { ok: "Changes saved." } },
+      { path: "/notes/n1?confirm=delete" },
+    );
+    expect(screen.getByText("Changes saved.")).toBeVisible();
+    const dialog = screen.getByRole("dialog", { name: "Delete Shopping list?" });
+    const button = dialog.querySelector("button");
+    expect(button).toHaveAttribute("name", "intent");
+    expect(button).toHaveValue("delete");
+  });
+
   it("shows the note to edit, offers Publish to a person who may, and Delete behind a confirmation", async () => {
     renderPage(NotePage, { loaderData: { missing: false, note: NOTE } }, { path: "/notes/n1" });
     expect(screen.getByRole("heading", { level: 1, name: "Shopping list" })).toBeInTheDocument();

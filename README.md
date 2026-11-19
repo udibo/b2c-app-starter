@@ -89,8 +89,9 @@ pnpm dev                # http://localhost:8008
 | `SESSION_SECRET`      | At least 32 bytes of entropy that seals sessions and sign-ins in progress; `new,old` rotates it |
 | `PORT`                | Optional. Where the server listens; `8008` by default                                           |
 
-Every required value is checked at startup, and a missing one stops the boot
-with its name. Generate a session secret with
+Startup lists missing or malformed settings. Use HTTPS for both `APP_ORIGIN`
+and `UDIBO_ISSUER`. Local development also accepts HTTP on `localhost`, its
+subdomains, `127.0.0.1` and `[::1]`. Generate a session secret with
 `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`.
 To rotate it without signing everyone out, set `SESSION_SECRET=<new>,<old>`:
 new sessions use the first, existing ones still open under the second, and after

@@ -1,8 +1,8 @@
 import { render, screen, within } from "@testing-library/react";
 import { createRoutesStub } from "react-router";
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 
-import { renderPage, routeArgs, SHELL } from "../../test/render.tsx";
+import { renderPage, routeArgs, SHELL, thrown } from "../../test/render.tsx";
 import { formPost, pageRequest, routeContext } from "../../test/route-context.ts";
 import Notifications, {
   action as saveNotificationEmail,
@@ -26,12 +26,21 @@ const LINKS = {
 };
 
 describe("Settings layout", () => {
+  it("links to the canonical profile URL when the settings URL ends with a slash", () => {
+    const Stub = createRoutesStub([{ path: "/settings", Component: Settings }]);
+    render(<Stub initialEntries={["/settings/"]} />);
+    expect(screen.getByRole("link", { name: "Profile" })).toHaveAttribute("href", "/settings");
+  });
+
   it("links Profile, Notifications and Security", async () => {
     const Stub = createRoutesStub([
       { path: "/settings", Component: Settings, HydrateFallback: () => null },
     ]);
     render(<Stub initialEntries={["/settings"]} />);
     const nav = screen.getByRole("navigation", { name: "Settings" });
+    expect(within(nav).getByRole("link", { name: "Profile" })).toHaveClass("font-semibold");
+    for (const name of ["Notifications", "Security"])
+      expect(within(nav).getByRole("link", { name })).toHaveClass("hover:bg-surface");
     expect(
       within(nav)
         .getAllByRole("link")
@@ -46,7 +55,7 @@ describe("Settings layout", () => {
 
 describe("Profile", () => {
   it("reads the display-name preference and the hosted verification page", async () => {
-    const { context } = routeContext(() => ({
+    const { context, calls } = routeContext(() => ({
       status: 200,
       body: { userMetadata: { displayName: "Ada", theme: "dark" } },
     }));
@@ -54,6 +63,7 @@ describe("Profile", () => {
       displayName: "Ada",
       verifyEmail: `https://tenant.example/profile?return_to=${encodeURIComponent("http://localhost:8008/")}`,
     });
+    expect(calls[0]?.path).toBe("/api/account");
     const none = routeContext(() => ({ status: 200, body: { userMetadata: { displayName: 7 } } }));
     expect(await profileLoader(routeArgs(pageRequest("/settings"), none.context))).toMatchObject({
       displayName: "",
@@ -77,6 +87,7 @@ describe("Profile", () => {
       },
       { path: "/settings" },
     );
+    expect(screen.getByText("Too many attempts. Please wait and try again.")).toBeVisible();
     expect(screen.getByRole("textbox", { name: "Display name" })).toHaveValue("Lady Ada");
   });
 
@@ -106,6 +117,14 @@ describe("Profile", () => {
     }
   });
 
+  it("sends an expired preference edit back to sign in", async () => {
+    const { context } = routeContext(() => ({ status: 401 }));
+    const redirect = await thrown(
+      savePreferences(routeArgs(formPost("/settings", { displayName: "Ada" }), context)),
+    );
+    expect(redirect.headers.get("location")).toBe("/auth/login?return_to=%2Fsettings");
+  });
+
   it("shows the address and its state, and links verification only while it is unverified", async () => {
     const loaderData = { displayName: "Ada", verifyEmail: "https://tenant.example/profile" };
     const view = renderPage(Profile, { loaderData }, { path: "/settings" });
@@ -123,6 +142,9 @@ describe("Profile", () => {
       "href",
       "https://tenant.example/profile",
     );
+    expect(screen.getByRole("link", { name: "Verify your email" }).parentElement).toHaveTextContent(
+      "Verify your email to start creating notes.",
+    );
     expect(screen.getByText("Preferences saved.")).toBeVisible();
   });
 });
@@ -136,6 +158,7 @@ describe("Notifications", () => {
       locked: false,
       email: "me@example.com",
     });
+    expect(open.calls[0]?.path).toBe("/api/notification-email");
     const locked = routeContext(() => ({
       status: 403,
       body: { error: "reauthentication_required" },
@@ -173,7 +196,11 @@ describe("Notifications", () => {
         ok: "Notification email saved.",
       },
     );
-    expect(saved.calls[0]).toMatchObject({ method: "PUT", body: { email: "me@example.com" } });
+    expect(saved.calls[0]).toMatchObject({
+      method: "PUT",
+      path: "/api/notification-email",
+      body: { email: "me@example.com" },
+    });
     for (const [status, result] of [
       [400, { fieldError: "Enter a valid email address.", draft: "x" }],
       [
@@ -184,6 +211,33 @@ describe("Notifications", () => {
       const { context } = routeContext(() => ({ status, body: {} }));
       expect(await saveNotificationEmail(routeArgs(post("x"), context))).toEqual(result);
     }
+  });
+
+  it("renders the saved confirmation and an empty editable field for a first-time visitor", () => {
+    const initial = renderPage(Notifications, { loaderData: { locked: false, email: null } });
+    expect(screen.getByRole("textbox")).toHaveValue("");
+    expect(screen.getByRole("textbox")).not.toHaveAttribute("aria-invalid");
+    expect(screen.queryByRole("link", { name: "Confirm your identity" })).not.toBeInTheDocument();
+    expect(initial.container.querySelector(".border-ok, .border-danger")).toBeNull();
+    initial.unmount();
+    renderPage(Notifications, {
+      loaderData: { locked: false, email: "me@example.com" },
+      actionData: { ok: "Notification email saved." },
+    });
+    expect(screen.getByText("Notification email saved.")).toHaveClass("border-ok");
+    expect(document.querySelector(".border-danger")).toBeNull();
+  });
+
+  it("forwards unexpected email save errors to the error boundary", async () => {
+    const { context } = routeContext(() => ({ status: 503 }));
+    await expect(
+      saveNotificationEmail(
+        routeArgs(
+          formPost("/settings/notifications", { notificationEmail: "me@example.com" }),
+          context,
+        ),
+      ),
+    ).rejects.toMatchObject({ init: { status: 503 } });
   });
 
   it("offers to confirm identity, coming back here, while the address is locked", async () => {
@@ -272,7 +326,7 @@ const SECURITY: SecurityData = {
 
 describe("Security", () => {
   it("lists devices and sign-in methods with the hosted links", async () => {
-    const { context } = routeContext((call) =>
+    const { context, calls } = routeContext((call) =>
       call.path === "/api/account/sessions"
         ? { status: 200, body: { sessions: SECURITY.devices } }
         : { status: 200, body: { identities: SECURITY.methods, hasPassword: true } },
@@ -284,6 +338,10 @@ describe("Security", () => {
       methods: SECURITY.methods,
       hasPassword: true,
     });
+    expect(calls.map((call) => call.path).sort()).toEqual([
+      "/api/account/linked-accounts",
+      "/api/account/sessions",
+    ]);
   });
 
   it("signs a device out, every other device out, or disconnects a method, each by its own route", async () => {
@@ -307,12 +365,23 @@ describe("Security", () => {
         "Sign-in method disconnected.",
       ],
     ] as const) {
-      const { context, calls } = routeContext(() => ({ status: 204 }));
+      const { context, calls } = routeContext(() => ({ status: 200 }));
       expect(
         await securityAction(routeArgs(formPost("/settings/security", fields), context)),
       ).toEqual({ ok });
       expect(calls[0]).toMatchObject({ method, path });
     }
+  });
+
+  it("handles redirects and expired sessions returned by the account API", async () => {
+    const post = () => formPost("/settings/security", { intent: "revoke-others" });
+    const again = routeContext(() => ({ status: 401 }));
+    const redirect = await thrown(securityAction(routeArgs(post(), again.context)));
+    expect(redirect.headers.get("location")).toBe("/auth/login?return_to=%2Fsettings%2Fsecurity");
+    const multiple = routeContext(() => ({ status: 300 }));
+    expect(await securityAction(routeArgs(post(), multiple.context))).toEqual({
+      error: "Could not sign out your other devices. Please try again.",
+    });
   });
 
   it("refuses a device or method id that names nothing, without calling the API", async () => {
@@ -372,6 +441,7 @@ describe("Security", () => {
     const devices = screen.getByRole("region", { name: "Devices" });
     expect(within(devices).getByText("Chrome on macOS")).toBeVisible();
     expect(within(devices).getByText("This device")).toBeVisible();
+    expect(within(devices).getByText(/203\.0\.113\.4/)).toBeVisible();
     expect(within(devices).getByText("Active 2 hours ago")).toBeVisible();
     expect(within(devices).getByRole("link", { name: "Sign out" })).toHaveAttribute(
       "href",
@@ -381,6 +451,9 @@ describe("Security", () => {
       within(devices).getByRole("link", { name: "Sign out of all other devices" }),
     ).toBeInTheDocument();
     const methods = screen.getByRole("region", { name: "Sign-in methods" });
+    expect(
+      within(methods).getByRole("link", { name: "Manage password" }).parentElement,
+    ).toHaveTextContent("Password sign-in is available. Manage password");
     expect(within(methods).getByRole("link", { name: "Disconnect GitHub" })).toBeInTheDocument();
     expect(within(methods).getByRole("link", { name: "Manage password" })).toHaveAttribute(
       "href",
@@ -390,6 +463,73 @@ describe("Security", () => {
       "href",
       LINKS.connectedApps,
     );
+  });
+
+  it("opens each confirmation with its action and the selected account or device", () => {
+    const devices = SECURITY.devices.map((device) =>
+      device.current ? device : { ...device, id: "s/2" },
+    );
+    for (const [id, label, fields, description] of [
+      [
+        "revoke-s/2",
+        "Sign out Safari on iOS?",
+        { intent: "revoke-session", sessionId: "s/2" },
+        "You will stay signed in on this device. Safari on iOS will need to sign in again.",
+      ],
+      [
+        "revoke-others",
+        "Sign out of all other devices?",
+        { intent: "revoke-others" },
+        "You will stay signed in on this device. Your other devices will need to sign in again.",
+      ],
+      [
+        "disconnect-i1",
+        "Disconnect this sign-in method?",
+        { intent: "disconnect", identityId: "i1" },
+        "You will need to use a different method next time you sign in.",
+      ],
+    ] as const) {
+      const view = renderPage(
+        Security,
+        { loaderData: { ...SECURITY, devices } },
+        { path: `/settings/security?confirm=${encodeURIComponent(id)}` },
+      );
+      const dialog = screen.getByRole("dialog", { name: label });
+      expect(within(dialog).getByRole("heading", { name: label })).toBeVisible();
+      const button = within(dialog).getByRole("button");
+      expect(button).toHaveAttribute("name", "intent");
+      expect(button).toHaveValue(fields.intent);
+      const form = button.closest("form");
+      assert(form);
+      expect(Object.fromEntries(new FormData(form, button))).toEqual(fields);
+      expect(dialog).toHaveAccessibleDescription(description);
+      view.unmount();
+    }
+  });
+
+  it("offers no other-device action when only this device is signed in", () => {
+    renderPage(Security, {
+      loaderData: { ...SECURITY, devices: SECURITY.devices.filter((device) => device.current) },
+    });
+    expect(
+      screen.queryByRole("link", { name: "Sign out of all other devices" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Add another sign-in method before disconnecting your last one."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("lets a person with no password disconnect either of two external accounts", () => {
+    const methods = [
+      ...SECURITY.methods,
+      { id: "work", displayName: "Work account", provider: "oidc", email: null },
+    ];
+    renderPage(Security, { loaderData: { ...SECURITY, hasPassword: false, methods } });
+    expect(screen.getByRole("link", { name: "Disconnect GitHub" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Disconnect Work account" })).toBeVisible();
+    expect(
+      screen.queryByText("Add another sign-in method before disconnecting your last one."),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps a person's last way in, and says why", async () => {

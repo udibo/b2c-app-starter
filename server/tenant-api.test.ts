@@ -31,6 +31,39 @@ describe("createTenantApi", () => {
     expect((await createTenantApi(ISSUER).profile("Bearer t")).emailVerified).toBe(true);
   });
 
+  it("omits optional claims of other types and handles an absent subject", async () => {
+    answering(() => Response.json({ name: 7, email: false }));
+    expect(await createTenantApi(ISSUER).profile("Bearer t")).toEqual({
+      sub: "",
+      emailVerified: false,
+    });
+  });
+
+  it("requests account metadata and linked accounts on their own authenticated endpoints", async () => {
+    const api = createTenantApi(ISSUER);
+    const metadata = { userMetadata: { theme: "dark" } };
+    const linked = { hasPassword: true, identities: [] };
+    const account = answering(() => Response.json(metadata));
+    expect(await api.readAccount("Bearer t")).toEqual(metadata);
+    expect(account.urls).toEqual([`${ISSUER}/api/account`]);
+    expect(account.inits).toEqual([{ method: "GET", headers: { authorization: "Bearer t" } }]);
+    const methods = answering(() => Response.json(linked));
+    expect(await api.linkedAccounts("Bearer t")).toEqual(linked);
+    expect(methods.urls).toEqual([`${ISSUER}/api/account/linked-accounts`]);
+  });
+
+  it("accepts an empty response to a delete and cancels any unused response body", async () => {
+    const api = createTenantApi(ISSUER);
+    const cancel = vi.fn<() => void>();
+    const seen = answering(() => new Response(new ReadableStream({ cancel })));
+    expect(await api.revokeSession("Bearer t", "s1")).toEqual({ ok: true, value: null });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(seen.inits[0]?.method).toBe("DELETE");
+    const empty = answering(() => new Response(null, { status: 204 }));
+    expect(await api.disconnectLinkedAccount("Bearer t", "i1")).toEqual({ ok: true, value: null });
+    expect(empty.inits[0]?.method).toBe("DELETE");
+  });
+
   it("throws on any refused read, even one a write would hand back", async () => {
     for (const status of [400, 401, 404, 409, 500]) {
       answering(() => new Response("{}", { status }));
@@ -38,6 +71,14 @@ describe("createTenantApi", () => {
         new TenantApiError("GET /api/account/sessions", status),
       );
     }
+  });
+
+  it("retains the upstream status and endpoint in an error even when the response has no body", async () => {
+    answering(() => new Response(null, { status: 503 }));
+    await expect(createTenantApi(ISSUER).readAccount("Bearer t")).rejects.toMatchObject({
+      name: "TenantApiError",
+      message: "GET /api/account answered 503",
+    });
   });
 
   it("hands a refusal the person caused back with the tenant's reason, and throws on any other", async () => {
@@ -65,7 +106,10 @@ describe("createTenantApi", () => {
       answering(() => new Response("{}", { status }));
       await expect(
         createTenantApi(ISSUER).disconnectLinkedAccount("Bearer t", "i1"),
-      ).rejects.toBeInstanceOf(TenantApiError);
+      ).rejects.toMatchObject({
+        name: "TenantApiError",
+        message: `DELETE /api/account/linked-accounts/i1 answered ${status}`,
+      });
     }
   });
 
@@ -87,8 +131,10 @@ describe("createTenantApi", () => {
     });
     expect(seen.inits[0]).toMatchObject({
       method: "PATCH",
+      headers: { authorization: "Bearer t", "content-type": "application/json" },
       body: JSON.stringify({ userMetadata: { theme: "dark" } }),
     });
+    expect(seen.urls).toEqual([`${ISSUER}/api/account`]);
     answering(() => Response.json({ revoked: 2 }));
     expect(await createTenantApi(ISSUER).revokeOtherSessions("Bearer t")).toEqual({
       ok: true,

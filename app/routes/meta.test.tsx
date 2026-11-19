@@ -8,12 +8,15 @@ import { APP_NAME, TAGLINE } from "../brand.ts";
 import { ErrorBoundary as RootErrorBoundary } from "../root.tsx";
 import { meta as home } from "./home.tsx";
 import NotFound, { loader as notFoundLoader, meta as notFound } from "./not-found.tsx";
-import { meta as note } from "./note.tsx";
-import { meta as notes } from "./notes.tsx";
-import { meta as notifications } from "./settings-notifications.tsx";
-import { meta as profile } from "./settings-profile.tsx";
-import { meta as security } from "./settings-security.tsx";
-import { meta as settings } from "./settings.tsx";
+import { ErrorBoundary as noteBoundary, meta as note } from "./note.tsx";
+import { ErrorBoundary as notesBoundary, meta as notes } from "./notes.tsx";
+import {
+  ErrorBoundary as notificationsBoundary,
+  meta as notifications,
+} from "./settings-notifications.tsx";
+import { ErrorBoundary as profileBoundary, meta as profile } from "./settings-profile.tsx";
+import { ErrorBoundary as securityBoundary, meta as security } from "./settings-security.tsx";
+import { ErrorBoundary as settingsBoundary, meta as settings } from "./settings.tsx";
 
 const NOT_FOUND = { errors: { root: errorResponse(404) } };
 
@@ -86,4 +89,26 @@ describe("the root error boundary", () => {
     expect(screen.getByRole("heading", { name: "Page not found" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Go home" })).toHaveAttribute("href", "/");
   });
+});
+
+it.each([
+  ["note", noteBoundary],
+  ["notes", notesBoundary],
+  ["notifications", notificationsBoundary],
+  ["profile", profileBoundary],
+  ["security", securityBoundary],
+  ["settings", settingsBoundary],
+] as const)("offers recovery from a failed %s route", (_name, Boundary) => {
+  const Stub = createRoutesStub([
+    {
+      id: "root",
+      path: "/",
+      Component: () => null,
+      ErrorBoundary: Boundary as never,
+      HydrateFallback: () => null,
+    },
+  ]);
+  render(<Stub initialEntries={["/"]} hydrationData={NOT_FOUND} />);
+  expect(screen.getByRole("heading", { name: "Page not found" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Go home" })).toHaveAttribute("href", "/");
 });

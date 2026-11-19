@@ -1,11 +1,13 @@
 import { render, screen, within } from "@testing-library/react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { createRoutesStub } from "react-router";
 import { describe, expect, it } from "vitest";
 
 import { errorResponse, routeArgs, SHELL, thrown } from "../../test/render.tsx";
 import { pageRequest, routeContext, SIGNED_OUT } from "../../test/route-context.ts";
+import { APP_NAME, SUPPORT_EMAIL } from "../brand.ts";
 import Home, { loader as homeLoader, SIGN_UP_HREF } from "./home.tsx";
-import Shell, { ErrorBoundary, loader } from "./shell.tsx";
+import Shell, { ErrorBoundary, loader, useShell } from "./shell.tsx";
 
 const ME = {
   subject: "user-1",
@@ -42,6 +44,19 @@ describe("shell loader", () => {
     });
   });
 
+  it("names a person without a profile name from their session or the account fallback", async () => {
+    for (const [user, name] of [
+      [{ sub: "u", name: "Session name" }, "Session name"],
+      [null, "Your account"],
+    ] as const) {
+      const { context } = routeContext(
+        () => ({ status: 200, body: { ...ME, name: null, username: null } }),
+        { session: { isAuthenticated: true, user } },
+      );
+      expect(await loader(routeArgs(pageRequest("/notes"), context))).toMatchObject({ name });
+    }
+  });
+
   it("sends a signed-out visitor to sign in, coming back to the page, and says a dead session ended", async () => {
     const out = routeContext(() => ({ status: 200 }), { session: SIGNED_OUT });
     expect(
@@ -56,6 +71,20 @@ describe("shell loader", () => {
     expect(await loader(routeArgs(pageRequest("/notes"), ended.context))).toEqual({ ended: true });
     expect(ended.calls).toEqual([]);
   });
+});
+
+it("explains when a child asks for an absent or ended signed-in layout", () => {
+  function Child() {
+    return <p>{useShell().name}</p>;
+  }
+  const Stub = createRoutesStub([{ id: "routes/shell", path: "/", Component: Child }]);
+  for (const data of [undefined, { ended: true }]) {
+    expect(() =>
+      renderToStaticMarkup(
+        <Stub initialEntries={["/"]} hydrationData={{ loaderData: { "routes/shell": data } }} />,
+      ),
+    ).toThrow("useShell is for pages inside the signed-in layout.");
+  }
 });
 
 describe("Shell layout", () => {
@@ -74,7 +103,10 @@ describe("Shell layout", () => {
 
   it("names the person, links Notes and Settings, and signs out through this app", async () => {
     renderShell(SHELL);
+    expect(screen.getByText(APP_NAME)).toBeVisible();
     const primary = screen.getByRole("navigation", { name: "Primary" });
+    expect(within(primary).getByRole("link", { name: "Notes" })).toHaveClass("font-semibold");
+    expect(within(primary).getByRole("link", { name: "Settings" })).toHaveClass("hover:bg-canvas");
     expect(within(primary).getByRole("link", { name: "Notes" })).toHaveAttribute("href", "/notes");
     expect(within(primary).getByRole("link", { name: "Settings" })).toHaveAttribute(
       "href",
@@ -88,7 +120,9 @@ describe("Shell layout", () => {
 
   it("asks an unverified person to verify before writing, and links where to review it", async () => {
     renderShell({ ...SHELL, emailVerified: false });
-    expect(screen.getByText(/Verify your email before creating a note\./)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Review your email" }).parentElement).toHaveTextContent(
+      "Verify your email before creating a note. Review your email",
+    );
     expect(screen.getByRole("link", { name: "Review your email" })).toHaveAttribute(
       "href",
       "/settings",
@@ -172,6 +206,10 @@ describe("Home", () => {
     ]);
     render(<Stub initialEntries={["/"]} />);
     expect(screen.getByRole("link", { name: "Get started" })).toHaveAttribute("href", SIGN_UP_HREF);
+    expect(screen.getByRole("link", { name: SUPPORT_EMAIL })).toHaveAttribute(
+      "href",
+      `mailto:${SUPPORT_EMAIL}`,
+    );
     expect(SIGN_UP_HREF).toBe("/auth/login?prompt=create");
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/auth/login");
     expect(screen.getByText("Sign-in did not complete.")).toBeVisible();
