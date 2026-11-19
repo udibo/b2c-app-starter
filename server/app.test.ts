@@ -1,8 +1,11 @@
 import { randomBytes } from "node:crypto";
+import { IncomingMessage } from "node:http";
+import { Socket } from "node:net";
 
 import { Hono } from "hono";
 import { afterAll, describe, expect, inject, it, vi } from "vitest";
 
+import { REALM } from "../app/brand.ts";
 import { requestContext } from "../app/context.ts";
 import { createServerApp, isSameOriginRequest, MAX_BODY_BYTES, pageSessionOf } from "./app.ts";
 import type { ServerLog } from "./app.ts";
@@ -21,20 +24,20 @@ const LOG: ServerLog = {
   error: (error) => logged.errors.push(error),
 };
 
+function config(overrides: Record<string, string | undefined> = {}) {
+  return readConfig({
+    APP_ORIGIN: ORIGIN,
+    UDIBO_ISSUER: ISSUER,
+    UDIBO_CLIENT_ID: "client",
+    UDIBO_CLIENT_SECRET: "secret",
+    DATABASE_URL: "postgres://unused",
+    SESSION_SECRET: randomBytes(32).toString("base64url"),
+    ...overrides,
+  });
+}
+
 function server(overrides: Record<string, string | undefined> = {}) {
-  return createServerApp(
-    readConfig({
-      APP_ORIGIN: ORIGIN,
-      UDIBO_ISSUER: ISSUER,
-      UDIBO_CLIENT_ID: "client",
-      UDIBO_CLIENT_SECRET: "secret",
-      DATABASE_URL: "postgres://unused",
-      SESSION_SECRET: randomBytes(32).toString("base64url"),
-      ...overrides,
-    }),
-    db,
-    LOG,
-  );
+  return createServerApp(config(overrides), db, LOG);
 }
 
 function introspecting(claims: Record<string, unknown>, otherwise: (url: string) => Response) {
@@ -52,6 +55,43 @@ afterAll(async () => {
 });
 
 describe("createServerApp", () => {
+  it("writes the default request log to stdout and error stacks to stderr", async () => {
+    const { app } = createServerApp(config(), db);
+    const error = new Error("Example handler failed");
+    app.get("/example-failure", () => {
+      throw error;
+    });
+    using stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    using stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    expect((await app.request("/example-failure")).status).toBe(500);
+    expect(stdout.mock.calls.map(([line]) => String(line)).join("")).toMatch(
+      /GET .*example-failure[^\n]*\n/,
+    );
+    expect(stderr).toHaveBeenCalledWith(`${error.stack}\n`);
+    error.stack = undefined;
+    await app.request("/example-failure");
+    expect(stderr).toHaveBeenCalledWith("Example handler failed\n");
+  });
+
+  it("installs unread-body handling on Node requests that get an early response", async () => {
+    const { app } = server();
+    const incoming = new IncomingMessage(new Socket());
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(Uint8Array.of(1));
+        controller.close();
+      },
+    });
+    const request = new Request(`${ORIGIN}/notes`, {
+      method: "POST",
+      body,
+      duplex: "half",
+    } as RequestInit);
+    const response = await app.fetch(request, { incoming });
+    expect(response.status).toBe(403);
+    expect(response.headers.get("connection")).toBe("close");
+  });
+
   it("logs every request without its query values, which carry codes and state", async () => {
     logged.requests.length = 0;
     const secret = "authorization-code-value";
@@ -133,6 +173,7 @@ describe("createServerApp", () => {
     ] as Record<string, string>[]) {
       const response = await app.request(`${ORIGIN}/notes`, { method: "POST", headers });
       expect(response.status).toBe(403);
+      expect(await response.text()).toBe("This form was sent from another site and was refused.");
     }
     const sameSite = await app.request(`${ORIGIN}/notes`, {
       method: "POST",
@@ -154,6 +195,22 @@ describe("createServerApp", () => {
     }
   });
 
+  it("runs the page origin check only for form routes, including nested documentation pages", async () => {
+    const { app } = server();
+    const checked: string[] = [];
+    for (const path of ["/api", "/auth", "/docs/api/reference", "/settings"]) {
+      const request = new Request(new URL(path, ORIGIN), {
+        method: "POST",
+        headers: { origin: ORIGIN },
+      });
+      using header = vi.spyOn(request.headers, "get");
+      await app.fetch(request);
+      if (header.mock.calls.some(([name]) => name.toLowerCase() === "sec-fetch-site"))
+        checked.push(path);
+    }
+    expect(checked).toEqual(["/docs/api/reference", "/settings"]);
+  });
+
   it("refuses a body over the limit before any action or API route reads it", async () => {
     const { app } = server();
     let ran = false;
@@ -161,6 +218,7 @@ describe("createServerApp", () => {
       ran = true;
       return c.text("action ran");
     });
+    expect(MAX_BODY_BYTES).toBe(65_536);
     const oversized = "x".repeat(MAX_BODY_BYTES + 1);
     for (const path of ["/notes", "/api/notes"]) {
       const response = await app.request(`${ORIGIN}${path}`, {
@@ -205,7 +263,7 @@ describe("createServerApp", () => {
     ] as const) {
       const response = await app.request(`${ORIGIN}${path}`, { method });
       expect(response.status, `${method} ${path}`).toBe(401);
-      expect(response.headers.get("www-authenticate")).toContain('Bearer realm="B2C app starter"');
+      expect(response.headers.get("www-authenticate")).toContain(`Bearer realm="${REALM}"`);
     }
   });
 
@@ -219,7 +277,10 @@ describe("createServerApp", () => {
         headers: { authorization: "Bearer machine" },
       });
       expect(response.status, path).toBe(403);
-      expect(((await response.json()) as { detail: string }).detail).toContain("no self");
+      expect(await response.json()).toEqual({
+        error: "forbidden",
+        detail: "This app acts for a signed-in person, and a machine credential has no self.",
+      });
     }
   });
 
@@ -347,7 +408,15 @@ describe("pageSessionOf", () => {
         sessionExpiresIn: null,
         logoutUrl: null,
       }),
-    ).toEqual({ isAuthenticated: true, user: { sub: "u1" } });
+    ).toStrictEqual({ isAuthenticated: true, user: { sub: "u1" } });
+    expect(
+      pageSessionOf({
+        isAuthenticated: true,
+        user: { name: "Unidentified" },
+        sessionExpiresIn: null,
+        logoutUrl: null,
+      }),
+    ).toEqual({ isAuthenticated: false, user: null });
     expect(
       pageSessionOf({ isAuthenticated: true, user: null, sessionExpiresIn: null, logoutUrl: null }),
     ).toEqual({ isAuthenticated: false, user: null });
@@ -355,6 +424,10 @@ describe("pageSessionOf", () => {
 });
 
 describe("isSameOriginRequest", () => {
+  it.each(["HEAD", "OPTIONS"])("allows a read-only %s even without origin metadata", (method) => {
+    expect(isSameOriginRequest(new Request(ORIGIN, { method }), ORIGIN)).toBe(true);
+  });
+
   it("lets safe methods through and checks a write's Origin when the browser sends no fetch metadata", () => {
     expect(isSameOriginRequest(new Request(`${ORIGIN}/`), ORIGIN)).toBe(true);
     expect(
@@ -378,7 +451,8 @@ describe("createLoadContext", () => {
     const app = new Hono();
     app.get("*", async (c) => {
       const context = await createLoadContext(built, c);
-      const { session, sessionEnded, api, links } = context.get(requestContext);
+      const { session, sessionEnded, api, links, setCookies } = context.get(requestContext);
+      expect(setCookies).toEqual([]);
       const health = await api(new Request(`${ORIGIN}/healthz`));
       return c.json({ session, sessionEnded, links, health: await health.text() });
     });

@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { createRoutesStub, Outlet, useActionData, useLoaderData } from "react-router";
 import { describe, expect, it } from "vitest";
 
@@ -14,11 +15,12 @@ const NOTES = [
 
 describe("notes loader", () => {
   it("lists the person's notes and says when one was just deleted", async () => {
-    const { context } = routeContext(() => ({ status: 200, body: { notes: NOTES } }));
+    const { context, calls } = routeContext(() => ({ status: 200, body: { notes: NOTES } }));
     expect(await loader(routeArgs(pageRequest("/notes"), context))).toEqual({
       notes: NOTES,
       deleted: false,
     });
+    expect(calls[0]?.path).toBe("/api/notes");
     expect(await loader(routeArgs(pageRequest("/notes?deleted=1"), context))).toMatchObject({
       deleted: true,
     });
@@ -41,6 +43,13 @@ describe("notes action", () => {
       ok: "Note created.",
     });
     expect(calls[0]).toMatchObject({ method: "POST", path: "/api/notes", body: { title: "Idea" } });
+  });
+
+  it("sends an unavailable create endpoint to the route's error boundary", async () => {
+    const { context } = routeContext(() => ({ status: 503 }));
+    await expect(
+      action(routeArgs(formPost("/notes", { title: "Idea" }), context)),
+    ).rejects.toMatchObject({ init: { status: 503 } });
   });
 
   it("hands a refused title back so the composer keeps it without JavaScript", async () => {
@@ -86,6 +95,7 @@ describe("Notes page", () => {
 
   it("invites the first note when there are none", async () => {
     renderPage(Notes, { loaderData: { notes: [], deleted: false } });
+    expect(screen.queryByText("Note deleted.")).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "No notes yet" })).toBeInTheDocument();
   });
 
@@ -111,6 +121,34 @@ describe("Notes page", () => {
       actionData: { error: "Verify your email before creating a note." },
     });
     expect(screen.getByText("Verify your email before creating a note.")).toBeVisible();
+  });
+
+  it("retains a draft when the list refreshes after a note is added elsewhere", async () => {
+    function RefreshingNotes(props: Parameters<typeof Notes>[0]) {
+      const [notes, setNotes] = useState(NOTES);
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() =>
+              setNotes([
+                ...notes,
+                { id: "another", title: "Another note", body: "", published: false },
+              ])
+            }
+          >
+            Refresh list
+          </button>
+          <Notes {...props} loaderData={{ notes, deleted: false }} />
+        </>
+      );
+    }
+    renderPage(RefreshingNotes, {});
+    const user = userEvent.setup();
+    await user.type(screen.getByRole("textbox", { name: "Note title" }), "Working draft");
+    await user.click(screen.getByRole("button", { name: "Refresh list" }));
+    expect(screen.getByRole("link", { name: "Another note" })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Note title" })).toHaveValue("Working draft");
   });
 
   it("keeps a draft the API refused, and clears the composer once a note is created", async () => {
