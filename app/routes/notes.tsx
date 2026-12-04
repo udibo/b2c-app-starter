@@ -63,7 +63,7 @@ export default function Notes({ loaderData, actionData }: Route.ComponentProps):
       <PageHeader title="Notes" description="Capture an idea and make it your own." />
       {loaderData.deleted && !result ? <Notice tone="ok">Note deleted.</Notice> : null}
       <Panel label="New note">
-        <Form method="post" ref={form} className="flex flex-wrap items-end gap-3">
+        <Form method="post" ref={form} className="flex flex-wrap items-end gap-4">
           <div className="min-w-0 flex-1">
             <TextField
               key={created ? loaderData.notes.length : "draft"}
