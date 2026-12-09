@@ -54,13 +54,13 @@ export interface TenantClient {
 
 /** The Hono variables a protected route reads its caller from. */
 export interface ProtectedEnv {
-  Variables: HonoResourceServerVariables<TenantClient, TenantUser>;
+  Variables: HonoResourceServerVariables<{ client: TenantClient; user: TenantUser }>;
 }
 
 /** The authentication pieces {@linkcode createAuth} builds. */
 export interface Auth {
   bff: HonoBff;
-  resourceServer: HonoResourceServer<TenantClient, TenantUser>;
+  resourceServer: HonoResourceServer<{ client: TenantClient; user: TenantUser }>;
   /** `GET /auth/reauthenticate`: a sign-in that pins `max_age=300` and the second-factor context. */
   reauthenticate: Handler;
 }
@@ -102,7 +102,7 @@ export function hasFreshMfa(user: TenantUser, now: number = Date.now()): boolean
  * the next sign-in asks again.
  */
 export function createAuth(config: Config, db: Database): Auth {
-  const tokenReader = new IntrospectionTokenReader<TenantClient, TenantUser>({
+  const tokenReader = new IntrospectionTokenReader<{ client: TenantClient; user: TenantUser }>({
     introspectionEndpoint: `${config.issuer}/api/oauth2/introspect`,
     clientId: config.clientId,
     clientSecret: config.clientSecret,
@@ -120,7 +120,7 @@ export function createAuth(config: Config, db: Database): Auth {
         : undefined,
   });
 
-  const resourceServer = new HonoResourceServer<TenantClient, TenantUser>({
+  const resourceServer = new HonoResourceServer<{ client: TenantClient; user: TenantUser }>({
     resolve: () => ({ services: { tokenService: tokenReader } }),
     realm: REALM,
   });
