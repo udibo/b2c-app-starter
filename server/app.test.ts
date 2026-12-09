@@ -318,6 +318,7 @@ describe("the sign-in callback", () => {
       iss: ISSUER,
       sub: "u1",
       aud: "client",
+      exp: nowSeconds() + 300,
       auth_time: authTime,
       acr: "urn:udibo:acr:mfa",
     })}.sig`;
