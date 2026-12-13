@@ -64,7 +64,7 @@ export default function Notes({ loaderData, actionData }: Route.ComponentProps):
       {loaderData.deleted && !result ? <Notice tone="ok">Note deleted.</Notice> : null}
       <Panel label="New note">
         <Form method="post" ref={form} className="flex flex-wrap items-end gap-4">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 basis-full sm:flex-1">
             <TextField
               key={created ? loaderData.notes.length : "draft"}
               label="Note title"
@@ -86,7 +86,7 @@ export default function Notes({ loaderData, actionData }: Route.ComponentProps):
           description="Give your first idea a title to get started."
         />
       ) : (
-        <ul className="divide-y divide-border rounded-md border border-border bg-surface">
+        <ul className="divide-y divide-border rounded-xl border border-border bg-surface shadow-xs">
           {loaderData.notes.map((note) => (
             <li key={note.id} className="flex items-center justify-between gap-4 p-4">
               <Link
@@ -95,7 +95,7 @@ export default function Notes({ loaderData, actionData }: Route.ComponentProps):
               >
                 {note.title}
               </Link>
-              <span className="text-sm text-ink-muted">
+              <span className="shrink-0 rounded-full bg-canvas px-3 py-1 text-xs font-medium text-ink-muted">
                 {note.published ? "Published" : "Draft"}
               </span>
             </li>
