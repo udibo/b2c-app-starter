@@ -92,7 +92,7 @@ export default function Shell({ loaderData }: Route.ComponentProps): ReactNode {
                   <NavLink
                     to={item.to}
                     className={({ isActive }) =>
-                      `block rounded-md px-3 py-2 text-sm ${isActive ? "bg-canvas font-semibold" : "hover:bg-canvas"}`
+                      `block rounded-md px-3 py-2 text-sm ${isActive ? "bg-accent/10 font-semibold text-accent" : "hover:bg-canvas"}`
                     }
                   >
                     {item.label}

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { errorResponse, routeArgs, SHELL, thrown } from "../../test/render.tsx";
 import { pageRequest, routeContext, SIGNED_OUT } from "../../test/route-context.ts";
-import { APP_NAME, SUPPORT_EMAIL } from "../brand.ts";
+import { APP_NAME, HEADLINE, TAGLINE, SUPPORT_EMAIL } from "../brand.ts";
 import Home, { loader as homeLoader, SIGN_UP_HREF } from "./home.tsx";
 import Shell, { ErrorBoundary, loader, useShell } from "./shell.tsx";
 
@@ -211,6 +211,13 @@ describe("Home", () => {
       `mailto:${SUPPORT_EMAIL}`,
     );
     expect(SIGN_UP_HREF).toBe("/auth/login?prompt=create");
+    const heading = screen.getByRole("heading", { level: 1, name: HEADLINE });
+    expect(heading).toBeVisible();
+    expect(heading).toHaveAccessibleName(/\S/);
+    expect(heading).toHaveAttribute("tabindex", "-1");
+    expect(screen.getByRole("main").querySelector('svg[aria-hidden="true"]')).toBeVisible();
+    expect(screen.getByRole("contentinfo")).toHaveTextContent(`Questions? ${SUPPORT_EMAIL}`);
+    expect(screen.getByText(TAGLINE)).toBeVisible();
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/auth/login");
     expect(screen.getByText("Sign-in did not complete.")).toBeVisible();
   });
