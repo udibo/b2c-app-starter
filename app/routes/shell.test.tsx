@@ -4,7 +4,7 @@ import { createRoutesStub } from "react-router";
 import { describe, expect, it } from "vitest";
 
 import { errorResponse, routeArgs, SHELL, thrown } from "../../test/render.tsx";
-import { pageRequest, routeContext, SIGNED_OUT } from "../../test/route-context.ts";
+import { pageRequest, routeContext, SIGNED_IN, SIGNED_OUT } from "../../test/route-context.ts";
 import { APP_NAME, HEADLINE, TAGLINE, SUPPORT_EMAIL } from "../brand.ts";
 import Home, { loader as homeLoader, SIGN_UP_HREF } from "./home.tsx";
 import Shell, { ErrorBoundary, loader, useShell } from "./shell.tsx";
@@ -28,6 +28,7 @@ describe("shell loader", () => {
       email: "ada@example.com",
       emailVerified: false,
       canPublish: true,
+      supportSession: false,
     });
     expect(JSON.stringify(shell)).not.toContain("permissions");
     expect(calls.map((call) => call.path)).toEqual(["/api/me"]);
@@ -41,6 +42,15 @@ describe("shell loader", () => {
     expect(await loader(routeArgs(pageRequest("/notes"), context))).toMatchObject({
       name: "ada",
       canPublish: false,
+    });
+  });
+
+  it("says when someone from support is signed in as the person", async () => {
+    const { context } = routeContext(() => ({ status: 200, body: ME }), {
+      session: { ...SIGNED_IN, actor: { sub: "operator-1" } },
+    });
+    expect(await loader(routeArgs(pageRequest("/notes"), context))).toMatchObject({
+      supportSession: true,
     });
   });
 
@@ -127,6 +137,18 @@ describe("Shell layout", () => {
       "href",
       "/settings",
     );
+  });
+
+  it("tells someone from support whose account they are signed in to, and nothing to the person", async () => {
+    renderShell({ ...SHELL, supportSession: true });
+    expect(
+      screen.getByText(/Support session: you are signed in as Ada Lovelace, with their permission/),
+    ).toBeVisible();
+  });
+
+  it("shows no support notice on the person's own sign-in", async () => {
+    renderShell(SHELL);
+    expect(screen.queryByText(/Support session/)).not.toBeInTheDocument();
   });
 
   it("shows a name that carries markup as text", async () => {

@@ -40,15 +40,29 @@ function server(overrides: Record<string, string | undefined> = {}) {
   return createServerApp(config(overrides), db, LOG);
 }
 
-function introspecting(claims: Record<string, unknown>, otherwise: (url: string) => Response) {
+function introspecting(
+  claims: Record<string, unknown>,
+  otherwise: (url: string) => Response | Promise<Response>,
+) {
   return async (input: RequestInfo | URL): Promise<Response> => {
     const url = String(input instanceof Request ? input.url : input);
     if (url.endsWith("/api/oauth2/introspect")) {
       return Response.json({ active: true, token_type: "Bearer", client_id: "client", ...claims });
     }
-    return otherwise(url);
+    return await otherwise(url);
   };
 }
+
+const idTokenKeys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+  "sign",
+  "verify",
+]);
+const idTokenJwk = {
+  ...(await crypto.subtle.exportKey("jwk", idTokenKeys.publicKey)),
+  kid: "id-token",
+  alg: "ES256",
+  use: "sig",
+};
 
 afterAll(async () => {
   await db.$client.end();
@@ -313,32 +327,47 @@ describe("the sign-in callback", () => {
     return Buffer.from(JSON.stringify(value)).toString("base64url");
   }
 
+  async function signedIdToken(claims: Record<string, unknown>): Promise<string> {
+    const input = `${segment({ alg: "ES256", kid: idTokenJwk.kid, typ: "JWT" })}.${segment(claims)}`;
+    const signature = await crypto.subtle.sign(
+      { name: "ECDSA", hash: "SHA-256" },
+      idTokenKeys.privateKey,
+      new TextEncoder().encode(input),
+    );
+    return `${input}.${Buffer.from(signature).toString("base64url")}`;
+  }
+
   function tenantIssuing(authTime: number) {
-    const idToken = `${segment({ alg: "ES256" })}.${segment({
+    const idToken = signedIdToken({
       iss: ISSUER,
       sub: "u1",
       aud: "client",
+      iat: nowSeconds(),
       exp: nowSeconds() + 300,
       auth_time: authTime,
       acr: "urn:udibo:acr:mfa",
-    })}.sig`;
+    });
     return introspecting(
       { sub: "u1", permissions: [], auth_time: authTime, acr: "urn:udibo:acr:mfa" },
-      (url) => {
+      async (url) => {
         if (url.includes("/.well-known/")) {
           return Response.json({
             issuer: ISSUER,
             authorization_endpoint: `${ISSUER}/api/oauth2/authorize`,
             token_endpoint: `${ISSUER}/api/oauth2/token`,
+            jwks_uri: `${ISSUER}/api/oauth2/jwks`,
             authorization_response_iss_parameter_supported: true,
           });
+        }
+        if (url === `${ISSUER}/api/oauth2/jwks`) {
+          return Response.json({ keys: [idTokenJwk] });
         }
         if (url === `${ISSUER}/api/oauth2/token`) {
           return Response.json({
             access_token: "opaque",
             token_type: "Bearer",
             expires_in: 300,
-            id_token: idToken,
+            id_token: await idToken,
           });
         }
         return new Response(null, { status: 404 });
@@ -391,6 +420,27 @@ describe("pageSessionOf", () => {
         logoutUrl: "/auth/logout",
       }),
     ).toEqual({ isAuthenticated: true, user: { sub: "u1", name: "Ada" } });
+  });
+
+  it("names who acts for the person in a support session, and no one for their own sign-in", () => {
+    const session = (act: unknown) =>
+      pageSessionOf({
+        isAuthenticated: true,
+        user: { sub: "u1", name: "Ada", act },
+        sessionExpiresIn: null,
+        logoutUrl: null,
+      });
+    expect(session({ sub: "operator-1", client_id: "dashboard" })).toStrictEqual({
+      isAuthenticated: true,
+      user: { sub: "u1", name: "Ada" },
+      actor: { sub: "operator-1" },
+    });
+    for (const act of [undefined, null, "operator-1", {}, { sub: "" }, { sub: 7 }]) {
+      expect(session(act)).toStrictEqual({
+        isAuthenticated: true,
+        user: { sub: "u1", name: "Ada" },
+      });
+    }
   });
 
   it("falls back to the username, and reads a session without a person as signed out", () => {

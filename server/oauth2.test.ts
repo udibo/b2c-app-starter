@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { afterAll, assert, describe, expect, inject, it, vi } from "vitest";
 
+import type * as OAuth2Client from "@udibo/oauth2/client";
 import { DirectClient } from "@udibo/oauth2/client";
 import { HonoBff } from "@udibo/oauth2/hono/bff";
 import { IntrospectionTokenReader } from "@udibo/oauth2/server/resource";
@@ -57,6 +58,8 @@ describe("hasFreshMfa", () => {
 vi.mock("@udibo/oauth2/hono/bff", { spy: true });
 vi.mock("@udibo/oauth2/client", { spy: true });
 vi.mock("@udibo/oauth2/server/resource", { spy: true });
+
+const { Secret } = await vi.importActual<typeof OAuth2Client>("@udibo/oauth2/client");
 
 const db = connect(inject("templateDatabaseUrl"));
 afterAll(async () => {
@@ -150,7 +153,7 @@ it("uses the tenant user for the session and falls back to their username when n
   configure();
   const regular = vi.mocked(HonoBff).mock.calls.at(-2)?.[0];
   assert(regular?.resolveUser);
-  const tokens = { accessToken: "session-access", tokenType: "Bearer" } as const;
+  const tokens = { accessToken: new Secret("session-access"), tokenType: "Bearer" } as const;
   const expected = { sub: "u1", username: "ada", permissions: ["read"] };
   const answer = (fields: Record<string, unknown>) =>
     vi.stubGlobal("fetch", async () => Response.json(fields));
