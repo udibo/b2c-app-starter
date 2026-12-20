@@ -108,7 +108,7 @@ export function createApi(deps: ApiDependencies): Hono<ProtectedEnv> {
   });
 
   const authorization = (c: Context<ProtectedEnv>): string =>
-    `Bearer ${auth.resourceServer.getContext(c).token.accessToken}`;
+    `Bearer ${auth.resourceServer.getContext(c).token.accessToken.expose()}`;
   const person = (c: Context<ProtectedEnv>): TenantUser => {
     const user = auth.resourceServer.getContext(c).user;
     if (!user) throw new Error("The person guard did not run.");

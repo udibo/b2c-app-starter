@@ -16,6 +16,12 @@ with your product's data.
   survives a restart, and signing out ends it here and at your tenant, so the
   next sign-in asks again. A signed-in page renders signed in before JavaScript
   runs.
+- **A notice during a support session.** If your application turns on support
+  sessions, a person on your team who is signed in as someone in the Udibo
+  dashboard can open this app as them. The session's `act` claim names who is
+  acting, the page session carries it as `actor`, and every signed-in page
+  shows a notice. The session ends when the support session does. Read `actor`
+  to limit what support may do here.
 - **Each person's notes, and nobody else's.** Notes are keyed to the signed-in
   account's subject. Another person's note answers `404`, exactly like one that
   does not exist, on every route that takes an id.

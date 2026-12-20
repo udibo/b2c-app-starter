@@ -16,6 +16,8 @@ export interface ShellData {
   emailVerified: boolean;
   /** Whether the person's current credential may publish; the API decides again on every publish. */
   canPublish: boolean;
+  /** Whether someone from support is signed in as the person, rather than the person. */
+  supportSession: boolean;
 }
 
 interface Me {
@@ -49,6 +51,7 @@ export async function loader({
     email: me.email,
     emailVerified: me.emailVerified,
     canPublish: me.permissions.includes("notes:publish"),
+    supportSession: session.actor !== undefined,
   };
 }
 
@@ -111,6 +114,12 @@ export default function Shell({ loaderData }: Route.ComponentProps): ReactNode {
       </header>
       <main id="main" className="mx-auto w-full max-w-4xl flex-1 space-y-6 px-6 py-8">
         <PendingIndicator />
+        {loaderData.supportSession ? (
+          <Notice>
+            Support session: you are signed in as {loaderData.name}, with their permission. It ends
+            when your support session does.
+          </Notice>
+        ) : null}
         {loaderData.emailVerified ? null : (
           <Notice>
             Verify your email before creating a note.{" "}

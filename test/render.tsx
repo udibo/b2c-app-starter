@@ -12,6 +12,7 @@ export const SHELL: ShellData = {
   email: "ada@example.com",
   emailVerified: true,
   canPublish: true,
+  supportSession: false,
 };
 
 /** The arguments React Router hands a loader or action, for calling one directly. */
