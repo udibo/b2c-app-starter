@@ -56,30 +56,33 @@ changes them.
 - A Postgres database. With Postgres running locally, use
   `createdb -h localhost -U postgres b2c_app` once or point `DATABASE_URL`
   at an existing empty database. The example uses `postgres:postgres@localhost:5432`.
-- A Udibo Identity tenant. [udibo.com](https://www.udibo.com) shows how to get
-  one.
+- A Udibo Identity tenant. [Create an account](https://www.udibo.com/create-account),
+  then create a tenant from the dashboard.
 
 ## Set up your tenant
 
 In your tenant's dashboard (`/identity/{tenantId}`):
 
-1. **Developers → Applications → Create application**: first-party,
+1. **Build → Applications → Create application**: first-party,
    confidential, grants `authorization_code` and `refresh_token`, opaque access
    tokens, redirect URI `{APP_ORIGIN}/auth/callback` and post-logout redirect URI
    `{APP_ORIGIN}/` (locally, `http://localhost:8008/auth/callback` and
    `http://localhost:8008/` with environment `development`). Under
-   **Organization at sign-in**, choose **Use the session's organization**, so
+   **Who signs in?**, choose **Anyone with an account**, so
    nobody is asked which organization to use this app with. Notes belong to a
    person and this app reads no organization, so the question would change
    nothing for them. Create a client secret and keep both values.
-2. **Access control → Permissions**: register `notes:publish`.
-3. **Access control → Roles**: create a role carrying `notes:publish`, and
+2. **Access → Permissions**: register `notes:publish`.
+3. **Access → Roles**: create a role carrying `notes:publish`, and
    assign it to whoever may publish.
-4. **Settings**: leave sign-up open, and turn on whichever of social sign-in,
-   passwordless and two-factor you want people to meet. None of them changes
-   this app.
+4. **Sign-in → Sign-up**: leave sign-up open. Under **Sign-in → Methods**,
+   turn on whichever of social sign-in, passwordless and two-factor you want
+   people to meet. None of them changes this app.
 
 ## Run it
+
+A new tenant's sign-up starts closed. Set **Sign-in → Sign-up** to **Open** first,
+or **Get started** can't create an account.
 
 ```bash
 pnpm install --frozen-lockfile
