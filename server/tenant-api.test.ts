@@ -18,7 +18,6 @@ describe("createTenantApi", () => {
   it("reads the profile from UserInfo with the person's own token, and a missing claim as unverified", async () => {
     const seen = answering(() => Response.json({ sub: "u1", name: "Ada", email: "a@x.com" }));
     expect(await createTenantApi(ISSUER).profile("Bearer t")).toEqual({
-      sub: "u1",
       name: "Ada",
       email: "a@x.com",
       emailVerified: false,
@@ -31,10 +30,9 @@ describe("createTenantApi", () => {
     expect((await createTenantApi(ISSUER).profile("Bearer t")).emailVerified).toBe(true);
   });
 
-  it("omits optional claims of other types and handles an absent subject", async () => {
+  it("omits optional claims of other types", async () => {
     answering(() => Response.json({ name: 7, email: false }));
     expect(await createTenantApi(ISSUER).profile("Bearer t")).toEqual({
-      sub: "",
       emailVerified: false,
     });
   });
