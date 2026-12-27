@@ -67,6 +67,7 @@ export async function loader({ context, request }: Route.LoaderArgs): Promise<Se
 export async function action({ context, request }: Route.ActionArgs): Promise<SecurityResult> {
   const form = await request.formData();
   const intent = formText(form, "intent");
+  const id = formText(form, intent === "disconnect" ? "identityId" : "sessionId");
   const call =
     intent === "revoke-others"
       ? {
@@ -77,22 +78,18 @@ export async function action({ context, request }: Route.ActionArgs): Promise<Se
         }
       : intent === "disconnect"
         ? {
-            path: `/api/account/linked-accounts/${encodeURIComponent(formText(form, "identityId"))}`,
+            path: `/api/account/linked-accounts/${encodeURIComponent(id)}`,
             method: "DELETE",
             ok: "Sign-in method disconnected.",
             fallback: "Could not disconnect this sign-in method. Please try again.",
           }
         : {
-            path: `/api/account/sessions/${encodeURIComponent(formText(form, "sessionId"))}`,
+            path: `/api/account/sessions/${encodeURIComponent(id)}`,
             method: "DELETE",
             ok: "Device signed out.",
             fallback: "Could not sign out that device. Please try again.",
           };
-  const id =
-    intent === "revoke-others"
-      ? null
-      : formText(form, intent === "disconnect" ? "identityId" : "sessionId");
-  if (id !== null && NAMES_NOTHING.test(id)) return { error: call.fallback };
+  if (intent !== "revoke-others" && NAMES_NOTHING.test(id)) return { error: call.fallback };
   const answer = await callApi(request, context, call.path, { method: call.method });
   if (answer.status >= 200 && answer.status < 300) return { ok: call.ok };
   if (answer.status === 401) expectOk(request, answer);

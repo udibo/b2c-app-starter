@@ -19,7 +19,6 @@
 
 /** What UserInfo tells this app about the signed-in person. */
 export interface TenantProfile {
-  sub: string;
   name?: string;
   email?: string;
   /** `true` only when the tenant says so; a missing or malformed claim reads as unverified. */
@@ -186,7 +185,6 @@ export function createTenantApi(issuer: string): TenantApi {
     async profile(authorization) {
       const claims = await read<Record<string, unknown>>("/api/oauth2/userinfo", authorization);
       return {
-        sub: typeof claims.sub === "string" ? claims.sub : "",
         ...(typeof claims.name === "string" ? { name: claims.name } : {}),
         ...(typeof claims.email === "string" ? { email: claims.email } : {}),
         emailVerified: claims.email_verified === true,
